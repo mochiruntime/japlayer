@@ -502,22 +502,41 @@
                                                         Padding="10,4"/>
                                     </StackPanel>
 
-                                    <Button AutomationProperties.AutomationId="SceneOpenInButton"
-                                            Content="Open in..."
-                                            HorizontalAlignment="Right"
-                                            Click="OpenIn_Click"
-                                            Style="{StaticResource SubtleButtonStyle}">
-                                        <Button.KeyboardAccelerators>
-                                            <KeyboardAccelerator Key="O" Modifiers="Control"/>
-                                        </Button.KeyboardAccelerators>
-                                    </Button>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <!-- VR Player Mode Selector (visible only for VR-tagged items) -->
+                                        <DropDownButton x:Name="PlayerModeDropDownButton"
+                                                        AutomationProperties.AutomationId="PlayerModeDropDownButton"
+                                                        Visibility="{x:Bind ViewModel.VrSettings.IsVr, Mode=OneWay}"
+                                                        Content="{x:Bind ViewModel.VrSettings.PlayerModeDisplayText, Mode=OneWay}"
+                                                        Click="PlayerModeDropDownButton_Click"
+                                                        FontSize="12"
+                                                        Padding="10,4"/>
+
+                                        <!-- VR Format Selector (visible only in 3D Spherical mode) -->
+                                        <DropDownButton x:Name="VrFormatDropDownButton"
+                                                        AutomationProperties.AutomationId="VrFormatDropDownButton"
+                                                        Visibility="{x:Bind ViewModel.VrSettings.IsVrModeActive, Mode=OneWay}"
+                                                        Content="{x:Bind ViewModel.VrSettings.FormatSummaryText, Mode=OneWay}"
+                                                        Click="VrFormatDropDownButton_Click"
+                                                        FontSize="12"
+                                                        Padding="10,4"/>
+
+                                        <Button AutomationProperties.AutomationId="SceneOpenInButton"
+                                                Content="Open in..."
+                                                Click="OpenIn_Click"
+                                                Style="{StaticResource SubtleButtonStyle}">
+                                            <Button.KeyboardAccelerators>
+                                                <KeyboardAccelerator Key="O" Modifiers="Control"/>
+                                            </Button.KeyboardAccelerators>
+                                        </Button>
+                                    </StackPanel>
                                 </Grid>
 
                                 <!-- Player Surface -->
                                 <Grid Grid.Row="1" x:Name="PlayerContainer" Background="Black">
                                     <MediaPlayerElement x:Name="FocusMediaPlayer"
                                                         AutomationProperties.AutomationId="Player"
-                                                        Source="{x:Bind ViewModel.SelectedScene.PlayerSource, Converter={StaticResource PathToMediaSourceConverter}, Mode=OneWay}"
+                                                        Visibility="{x:Bind ViewModel.VrSettings.IsStandard2DModeActive, Mode=OneWay}"
                                                         AreTransportControlsEnabled="True"
                                                         AutoPlay="True"
                                                         HorizontalAlignment="Stretch"
@@ -529,6 +548,14 @@
                                             <controls:CustomMediaTransportControls x:Name="TransportControls"/>
                                         </MediaPlayerElement.TransportControls>
                                     </MediaPlayerElement>
+
+                                    <controls:VrPlayerControl x:Name="FocusVrPlayer"
+                                                              AutomationProperties.AutomationId="VrPlayer"
+                                                              Visibility="{x:Bind ViewModel.VrSettings.IsVrModeActive, Mode=OneWay}"
+                                                              HorizontalAlignment="Stretch"
+                                                              VerticalAlignment="Stretch"
+                                                              FullScreenToggleRequested="FocusVrPlayer_FullScreenToggleRequested"
+                                                              Activated="FocusVrPlayer_Activated"/>
 
                                     <!-- Unloaded Placeholder with Bottom Highlight Thumbnails Strip -->
                                     <Grid x:Name="PlayOverlay"

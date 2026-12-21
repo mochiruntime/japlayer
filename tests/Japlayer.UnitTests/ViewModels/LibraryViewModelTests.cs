@@ -57,6 +57,9 @@ namespace Japlayer.UnitTests.ViewModels
         {
             public Task<IEnumerable<MediaScene>> GetMediaScenesAsync(string mediaId)
                 => Task.FromResult<IEnumerable<MediaScene>>([]);
+
+            public Task SetVrPropertiesAsync(string mediaId, int scene, string hostname, string path, VrProjectionType? projectionType, VrStereoLayout? stereoLayout, VrEyeSelection? eyeSelection)
+                => Task.CompletedTask;
         }
 
         private class StubThumbnailProvider : IMediaThumbnailProvider

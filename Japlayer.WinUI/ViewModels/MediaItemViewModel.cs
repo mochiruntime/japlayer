@@ -46,7 +46,8 @@ namespace Japlayer.ViewModels
             IMediaThumbnailProvider thumbnailProvider,
             IMediaHighlightProvider highlightProvider,
             IDatabaseChangeMonitor? databaseChangeMonitor = null,
-            IMessenger? messenger = null)
+            IMessenger? messenger = null,
+            IVrFormatDetector? vrFormatDetector = null)
         {
             _libraryItem = libraryItem;
             _imageProvider = imageProvider;
@@ -57,6 +58,10 @@ namespace Japlayer.ViewModels
             _highlightProvider = highlightProvider;
             _databaseChangeMonitor = databaseChangeMonitor;
             _messenger = messenger ?? WeakReferenceMessenger.Default;
+            VrSettings = new VrPlaybackSettingsViewModel(
+                _sceneProvider,
+                vrFormatDetector ?? new Helpers.VrFormatDetector(),
+                _databaseChangeMonitor);
 
             GalleryImages.CollectionChanged += (_, _) =>
             {
@@ -64,6 +69,8 @@ namespace Japlayer.ViewModels
                 OnPropertyChanged(nameof(HasGalleryImages));
             };
         }
+
+        public VrPlaybackSettingsViewModel VrSettings { get; }
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(Title))]
@@ -96,6 +103,11 @@ namespace Japlayer.ViewModels
 
         [ObservableProperty]
         public partial MediaSceneViewModel? SelectedScene { get; set; }
+
+        partial void OnSelectedSceneChanged(MediaSceneViewModel? value)
+        {
+            _ = VrSettings.LoadForSourceAsync(Id, value?.SceneNumber, value?.SelectedSource);
+        }
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsFocusMode))]
@@ -309,6 +321,7 @@ namespace Japlayer.ViewModels
             }
 
             UserTags.Add(canonicalTagName);
+            VrSettings.UpdateFromTags(UserTags);
 
             if (!AllAvailableTags.Contains(canonicalTagName, StringComparer.OrdinalIgnoreCase))
             {
@@ -334,6 +347,7 @@ namespace Japlayer.ViewModels
             }
 
             UserTags.Remove(existing);
+            VrSettings.UpdateFromTags(UserTags);
             UpdateTagSuggestions();
             _messenger.Send(new MediaUserTagRemovedMessage(Id, existing));
         }
@@ -362,6 +376,7 @@ namespace Japlayer.ViewModels
             }
 
             UpdateTagSuggestions();
+            VrSettings.UpdateFromTags(UserTags);
 
             var scenes = await _sceneProvider.GetMediaScenesAsync(Id);
             var thumbnails = await _thumbnailProvider.GetThumbnailsAsync(Id);
@@ -432,6 +447,7 @@ namespace Japlayer.ViewModels
 
             Scenes = new ObservableCollection<MediaSceneViewModel>(viewModels);
             SelectedScene = Scenes.FirstOrDefault();
+            await VrSettings.LoadForSourceAsync(Id, SelectedScene?.SceneNumber, SelectedScene?.SelectedSource);
 
             foreach (var sceneViewModel in viewModels)
             {

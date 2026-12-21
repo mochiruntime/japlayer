@@ -14,5 +14,11 @@ public partial class MediaLocation
 
     public int? DurationSeconds { get; set; }
 
+    public int? VrProjectionType { get; set; }
+
+    public int? VrStereoLayout { get; set; }
+
+    public int? VrEyeSelection { get; set; }
+
     public virtual Media Media { get; set; } = null!;
 }

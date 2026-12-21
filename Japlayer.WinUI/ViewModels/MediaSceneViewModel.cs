@@ -12,8 +12,26 @@ using Microsoft.UI.Xaml;
 
 namespace Japlayer.ViewModels
 {
-    public record MediaSceneSourceItem(string FilePath, string FileName, string FormatLabel)
+    public sealed class MediaSceneSourceItem(
+        string filePath,
+        string fileName,
+        string formatLabel,
+        string hostname = "",
+        VrProjectionType? vrProjectionType = null,
+        VrStereoLayout? vrStereoLayout = null,
+        VrEyeSelection? vrEyeSelection = null)
     {
+        public string FilePath { get; } = filePath;
+        public string FileName { get; } = fileName;
+        public string FormatLabel { get; } = formatLabel;
+        public string Hostname { get; } = hostname;
+        public VrProjectionType? VrProjectionType { get; set; } = vrProjectionType;
+        public VrStereoLayout? VrStereoLayout { get; set; } = vrStereoLayout;
+        public VrEyeSelection? VrEyeSelection { get; set; } = vrEyeSelection;
+
+        public bool HasSavedVrSettings =>
+            VrProjectionType.HasValue || VrStereoLayout.HasValue || VrEyeSelection.HasValue;
+
         public string DisplayLabel => string.IsNullOrEmpty(FormatLabel)
             ? FileName
             : $"{FileName} ({FormatLabel})";
@@ -45,15 +63,31 @@ namespace Japlayer.ViewModels
             Highlights = new ObservableCollection<int>(highlights.OrderBy(timestamp => timestamp));
             Thumbnails = [.. thumbnails];
 
-            var sourceItems = scene.FilePaths
-                .Where(path => !string.IsNullOrWhiteSpace(path))
-                .Select(path =>
-                {
-                    var fileName = Path.GetFileName(path);
-                    var extension = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-                    return new MediaSceneSourceItem(path, fileName, extension);
-                })
-                .ToList();
+            var sourceItems = scene.Locations.Count > 0
+                ? scene.Locations
+                    .Where(location => !string.IsNullOrWhiteSpace(location.Path))
+                    .Select(location =>
+                    {
+                        var fileName = Path.GetFileName(location.Path);
+                        var extension = Path.GetExtension(location.Path).TrimStart('.').ToUpperInvariant();
+                        return new MediaSceneSourceItem(
+                            location.Path,
+                            fileName,
+                            extension,
+                            location.Hostname,
+                            location.VrProjectionType,
+                            location.VrStereoLayout,
+                            location.VrEyeSelection);
+                    })
+                    .ToList()
+                : [.. scene.FilePaths
+                    .Where(path => !string.IsNullOrWhiteSpace(path))
+                    .Select(path =>
+                    {
+                        var fileName = Path.GetFileName(path);
+                        var extension = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+                        return new MediaSceneSourceItem(path, fileName, extension);
+                    })];
 
             Sources = new ObservableCollection<MediaSceneSourceItem>(sourceItems);
             SelectedSource = sourceItems.FirstOrDefault();

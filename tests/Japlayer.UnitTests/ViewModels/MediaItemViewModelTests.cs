@@ -28,6 +28,9 @@ namespace Japlayer.UnitTests.ViewModels
                 };
                 return Task.FromResult<IEnumerable<MediaScene>>(scenes);
             }
+
+            public Task SetVrPropertiesAsync(string mediaId, int scene, string hostname, string path, VrProjectionType? projectionType, VrStereoLayout? stereoLayout, VrEyeSelection? eyeSelection)
+                => Task.CompletedTask;
         }
 
         private class StubMediaProvider : IMediaProvider

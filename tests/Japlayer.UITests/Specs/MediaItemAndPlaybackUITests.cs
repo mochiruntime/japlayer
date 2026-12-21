@@ -109,6 +109,89 @@ namespace Japlayer.UITests.Specs
         }
 
         [TestMethod]
+        public void VrPlayer_PreservesPlaybackPositionAcrossFullscreenToggle()
+        {
+            Assert.IsNotNull(_mediaItemPage);
+            Assert.IsNotNull(_fixture);
+
+            // Generate a tiny real 30s MP4 so MediaPlayer has a real duration and playback clock.
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "ffmpeg",
+                Arguments = $"-y -loglevel error -f lavfi -i color=c=blue:s=320x160:r=10:d=30 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \"{_fixture.DummyVideoPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var process = System.Diagnostics.Process.Start(startInfo))
+            {
+                Assert.IsNotNull(process, "Failed to start ffmpeg to generate test video.");
+                Assert.IsTrue(process.WaitForExit(30000), "ffmpeg timed out generating test video.");
+                Assert.AreEqual(0, process.ExitCode, "ffmpeg failed to generate test video.");
+            }
+
+            _mediaItemPage.ClickPlayOverlay();
+
+            var seekButton = _mediaItemPage.WaitForElement(() => _mediaItemPage.SlowSeekForwardButton);
+            Assert.IsNotNull(seekButton, "SlowSeekForwardButton should be available.");
+
+            // Wait until media is opened and playing before seeking.
+            var positionElement = _mediaItemPage.WaitForElement(() => _mediaItemPage.PositionTextBlock);
+            Assert.IsNotNull(positionElement, "PositionTextBlock should be available.");
+            Thread.Sleep(800);
+
+            seekButton.Invoke();
+            var reachedSeekPosition = FlaUI.Core.Tools.Retry.WhileFalse(
+                () => ParseTimestampSeconds(_mediaItemPage.PositionTextBlock?.Name) >= 8.0,
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(100)).Success;
+            Assert.IsTrue(reachedSeekPosition, $"Expected playback position >= 8s after seek, got '{_mediaItemPage.PositionTextBlock?.Name}'.");
+
+            // Enter fullscreen and confirm position is NOT reset to 00:00.
+            _mediaItemPage.ToggleFullscreen();
+            Assert.IsTrue(
+                _mediaItemPage.WaitUntilHidden(() => _fixture.MainWindow!.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("AppTitleTextBlock"))),
+                "AppTitleTextBlock should be hidden in fullscreen mode.");
+            Thread.Sleep(1000);
+            var fullscreenSeconds = ParseTimestampSeconds(_mediaItemPage.PositionTextBlock?.Name);
+            Assert.IsTrue(fullscreenSeconds >= 8.0, $"Expected position >= 8s after entering fullscreen, got '{_mediaItemPage.PositionTextBlock?.Name}'.");
+
+            // Exit fullscreen and confirm position is NOT reset to 00:00.
+            _mediaItemPage.ToggleFullscreen();
+            Assert.IsNotNull(
+                _mediaItemPage.WaitForElement(() => _fixture.MainWindow!.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("AppTitleTextBlock"))),
+                "AppTitleTextBlock should reappear after exiting fullscreen.");
+            Thread.Sleep(1000);
+            var exitedSeconds = ParseTimestampSeconds(_mediaItemPage.PositionTextBlock?.Name);
+            Assert.IsTrue(exitedSeconds >= 8.0, $"Expected position >= 8s after exiting fullscreen, got '{_mediaItemPage.PositionTextBlock?.Name}'.");
+        }
+
+        private static double ParseTimestampSeconds(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return 0;
+            }
+
+            var parts = text.Trim().Split(':');
+            if (parts.Length == 2 &&
+                int.TryParse(parts[0], out var minutes) &&
+                int.TryParse(parts[1], out var seconds))
+            {
+                return (minutes * 60) + seconds;
+            }
+
+            if (parts.Length == 3 &&
+                int.TryParse(parts[0], out var hours) &&
+                int.TryParse(parts[1], out var minutes3) &&
+                int.TryParse(parts[2], out var seconds3))
+            {
+                return (hours * 3600) + (minutes3 * 60) + seconds3;
+            }
+
+            return 0;
+        }
+
+        [TestMethod]
         public void MultiSceneTheater_CanToggleBetweenFocusAndGridModes()
         {
             Assert.IsNotNull(_mediaItemPage);

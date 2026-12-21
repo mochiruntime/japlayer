@@ -99,7 +99,7 @@ namespace Japlayer
             var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             Microsoft.UI.WindowId windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
             var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-            appWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
+            appWindow?.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
         }
 
         private void RootGrid_PreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -118,28 +118,17 @@ namespace Japlayer
                     return;
                 }
 
-                MediaPlayerElement? activePlayer = null;
-
-                // Check if current page is MediaItemPage and has an active player
+                Contracts.IVideoPlaybackHost? activeHost = null;
                 if (ContentFrame.Content is Views.MediaItemPage mediaItemPage)
                 {
-                    activePlayer = mediaItemPage.ActivePlayer;
+                    activeHost = mediaItemPage.ActivePlaybackHost;
                 }
 
-                if (activePlayer?.MediaPlayer != null)
+                if (activeHost?.MediaPlayer != null)
                 {
-                    // Retrieve seek preferences from custom controls if available, otherwise use defaults
-                    var normalSeek = 10.0;
-                    var modifierSeek = 60.0;
+                    var normalSeek = activeHost.NormalSeekResolution;
+                    var modifierSeek = activeHost.ModifierSeekResolution;
 
-                    var controls = activePlayer.TransportControls as Controls.CustomMediaTransportControls;
-                    if (controls != null)
-                    {
-                        normalSeek = controls.NormalSeekResolution;
-                        modifierSeek = controls.ModifierSeekResolution;
-                    }
-
-                    // Check modifier key
                     var isCtrlPressed = false;
                     try
                     {
@@ -147,7 +136,7 @@ namespace Japlayer
                     }
                     catch { }
 
-                    Helpers.MediaPlaybackHelper.HandleArrowSeek(activePlayer.MediaPlayer, e.Key, isCtrlPressed, normalSeek, modifierSeek);
+                    Helpers.MediaPlaybackHelper.HandleArrowSeek(activeHost.MediaPlayer, e.Key, isCtrlPressed, normalSeek, modifierSeek);
                     e.Handled = true;
                 }
             }

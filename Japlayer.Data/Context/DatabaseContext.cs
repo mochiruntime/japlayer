@@ -96,6 +96,15 @@ public partial class DatabaseContext : DbContext
             entity.Property(e => e.DurationSeconds)
                 .HasColumnType("INT")
                 .HasColumnName("durationSeconds");
+            entity.Property(e => e.VrProjectionType)
+                .HasColumnType("INT")
+                .HasColumnName("vrProjectionType");
+            entity.Property(e => e.VrStereoLayout)
+                .HasColumnType("INT")
+                .HasColumnName("vrStereoLayout");
+            entity.Property(e => e.VrEyeSelection)
+                .HasColumnType("INT")
+                .HasColumnName("vrEyeSelection");
 
             entity.HasOne(d => d.Media).WithMany(p => p.MediaLocations)
                 .HasForeignKey(d => d.MediaId)

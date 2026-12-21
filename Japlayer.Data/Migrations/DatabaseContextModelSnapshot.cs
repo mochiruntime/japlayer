@@ -324,6 +324,18 @@ namespace Japlayer.Data.Migrations
                         .HasColumnType("INT")
                         .HasColumnName("durationSeconds");
 
+                    b.Property<int?>("VrEyeSelection")
+                        .HasColumnType("INT")
+                        .HasColumnName("vrEyeSelection");
+
+                    b.Property<int?>("VrProjectionType")
+                        .HasColumnType("INT")
+                        .HasColumnName("vrProjectionType");
+
+                    b.Property<int?>("VrStereoLayout")
+                        .HasColumnType("INT")
+                        .HasColumnName("vrStereoLayout");
+
                     b.HasKey("MediaId", "Scene", "Hostname", "Path");
 
                     b.ToTable("MediaLocations");

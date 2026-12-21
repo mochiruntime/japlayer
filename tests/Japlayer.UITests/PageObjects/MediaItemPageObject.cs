@@ -89,6 +89,9 @@ namespace Japlayer.UITests.PageObjects
         public Button? FullWindowButton =>
             _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("FullWindowButton"))?.AsButton();
 
+        public AutomationElement? PositionTextBlock =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("PositionTextBlock"));
+
         public T? WaitForElement<T>(Func<T?> selector, TimeSpan? timeout = null) where T : class =>
             Retry.WhileNull(selector, timeout ?? DefaultTimeout, PollInterval).Result;
 

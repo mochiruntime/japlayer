@@ -23,6 +23,13 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="8.0.0" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
+    <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders\VrEquirectangularVS.cso" LogicalName="Japlayer.Shaders.VrEquirectangularVS.cso" />
+    <EmbeddedResource Include="Shaders\VrEquirectangularPS.cso" LogicalName="Japlayer.Shaders.VrEquirectangularPS.cso" />
   </ItemGroup>
 
   <ItemGroup>

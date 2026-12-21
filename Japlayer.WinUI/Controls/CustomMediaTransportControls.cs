@@ -389,8 +389,8 @@ namespace Japlayer.Controls
                 return; // Elements not ready or not loaded in the visual tree yet
             }
 
-            const double thumbnailWidth = 96;
-            const double thumbnailHeight = 54;
+            const double thumbnailWidth = HighlightTimelineHelper.ThumbnailWidth;
+            const double thumbnailHeight = HighlightTimelineHelper.ThumbnailHeight;
 
             var settingsService = App.GetService<ISettingsService>();
 
@@ -400,58 +400,14 @@ namespace Japlayer.Controls
                 return;
             }
 
-            // Calculate tick X positions relative to the full-width canvas
-            const double thumbRadius = 9.0;
-            var tickXPositions = new double[count];
-            var sliderActiveWidth = sliderActualWidth - (2 * thumbRadius);
-            for (var index = 0; index < count; index++)
-            {
-                var timestampSeconds = sceneViewModel.Highlights[index];
-                var ratio = (double)timestampSeconds / duration;
-                tickXPositions[index] = sliderLeft + thumbRadius + (ratio * sliderActiveWidth);
-            }
-
-            // Calculate bubble X positions relative to the full-width canvas
-            var bubbleLeftPositions = new double[count];
-            for (var index = 0; index < count; index++)
-            {
-                bubbleLeftPositions[index] = tickXPositions[index] - (thumbnailWidth / 2);
-            }
-
-            // Clamping bounds: 0 to canvasWidth (full width of screen)
-            double leftLimit = 0;
-            var rightLimit = canvasWidth;
-            var maxRight = rightLimit - thumbnailWidth;
-
-            for (var index = 0; index < count; index++)
-            {
-                bubbleLeftPositions[index] = Math.Clamp(bubbleLeftPositions[index], leftLimit, maxRight);
-            }
-
-            // Left-to-right pass to push overlapping bubbles right
-            const double spacing = 6;
-            for (var index = 1; index < count; index++)
-            {
-                var minLeft = bubbleLeftPositions[index - 1] + thumbnailWidth + spacing;
-                if (bubbleLeftPositions[index] < minLeft)
-                {
-                    bubbleLeftPositions[index] = minLeft;
-                }
-            }
-
-            // Right-to-left pass to push back if they went off-screen
-            if (bubbleLeftPositions[count - 1] > maxRight)
-            {
-                bubbleLeftPositions[count - 1] = maxRight;
-                for (var index = count - 2; index >= 0; index--)
-                {
-                    var maxLeft = bubbleLeftPositions[index + 1] - thumbnailWidth - spacing;
-                    if (bubbleLeftPositions[index] > maxLeft)
-                    {
-                        bubbleLeftPositions[index] = maxLeft;
-                    }
-                }
-            }
+            var layout = HighlightTimelineHelper.ComputeLayout(
+                sceneViewModel.Highlights,
+                duration,
+                sliderLeft,
+                sliderActualWidth,
+                canvasWidth);
+            var tickXPositions = layout.TickXPositions;
+            var bubbleLeftPositions = layout.BubbleLeftPositions;
 
             // Draw ticks and bubbles
             for (var index = 0; index < count; index++)
