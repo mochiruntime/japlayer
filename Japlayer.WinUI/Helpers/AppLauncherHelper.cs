@@ -227,13 +227,38 @@ namespace Japlayer.Helpers
 
         public static async Task ShowErrorDialogAsync(string message, XamlRoot xamlRoot)
         {
+            var messageTextBlock = new TextBlock
+            {
+                Text = message,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
+            };
+
             var dialog = new ContentDialog
             {
                 Title = "Error",
-                Content = message,
+                Content = new ScrollViewer
+                {
+                    Content = messageTextBlock,
+                    MaxHeight = 320,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
+                PrimaryButtonText = "Copy",
                 CloseButtonText = "OK",
+                DefaultButton = ContentDialogButton.Close,
                 XamlRoot = xamlRoot
             };
+
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                args.Cancel = true;
+                var dataPackage = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                dataPackage.SetText(message);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dataPackage);
+                Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+                dialog.PrimaryButtonText = "Copied";
+            };
+
             await dialog.ShowAsync();
         }
     }

@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Japlayer.Data\Japlayer.Data.csproj" />
+    <ProjectReference Include="..\Japlayer.OpenXr\Japlayer.OpenXr.csproj" />
   </ItemGroup>
 
   <ItemGroup>

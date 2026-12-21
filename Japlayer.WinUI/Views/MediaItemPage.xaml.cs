@@ -27,6 +27,7 @@ namespace Japlayer.Views
         private MediaPlayerElement? _activePlayer;
         private IVideoPlaybackHost? _activePlaybackHost;
         private MediaSceneViewModel? _subscribedFocusScene;
+        private Services.OpenXrPlaybackCoordinator? _openXrCoordinator;
         private int _lightboxIndex;
         private bool _isDockedToScenes;
         private double _lastGenresAvailableWidth;
@@ -66,6 +67,10 @@ namespace Japlayer.Views
                 ViewModel.VrSettings.PropertyChanged += VrSettings_PropertyChanged;
                 SubscribeFocusScene(ViewModel.SelectedScene);
 
+                _openXrCoordinator = new Services.OpenXrPlaybackCoordinator(
+                    App.GetService<Microsoft.Extensions.Logging.ILogger<Services.OpenXrPlaybackCoordinator>>());
+                _openXrCoordinator.HeadsetStateChanged += OpenXrCoordinator_HeadsetStateChanged;
+
                 Bindings.Update();
                 HeaderBreadcrumbBar.ItemsSource = new[] { "Library", ViewModel.Id };
                 UpdateGenreCollapseLimit();
@@ -78,6 +83,7 @@ namespace Japlayer.Views
         protected override void OnNavigatedFrom(NavigationEventArgs eventArgs)
         {
             base.OnNavigatedFrom(eventArgs);
+            DisposeOpenXrCoordinator();
             UnsubscribeViewModel();
             FocusVrPlayer.Dispose();
             DecodedImageCache.Clear();
@@ -805,6 +811,7 @@ namespace Japlayer.Views
             _galleryTargetHorizontalOffset = null;
             _galleryScrollCorrelationId = -1;
             CloseLightbox();
+            DisposeOpenXrCoordinator();
             UnsubscribeViewModel();
             FocusVrPlayer.Dispose();
             DecodedImageCache.Clear();
@@ -996,6 +1003,74 @@ namespace Japlayer.Views
             flyout.Items.Add(standardItem);
 
             flyout.ShowAt(element);
+        }
+
+        private async void HeadsetToggleButton_Click(object sender, RoutedEventArgs eventArgs)
+        {
+            if (ViewModel == null || _openXrCoordinator == null)
+            {
+                return;
+            }
+
+            if (_openXrCoordinator.IsHeadsetActive)
+            {
+                _openXrCoordinator.StopHeadset();
+                return;
+            }
+
+            var detector = App.GetService<OpenXr.Contracts.IOpenXrRuntimeDetector>();
+            var runtimeStatus = detector.DetectRuntime();
+            if (!runtimeStatus.IsAvailable)
+            {
+                await AppLauncherHelper.ShowErrorDialogAsync(runtimeStatus.Message, XamlRoot);
+                return;
+            }
+
+            var scene = ViewModel.SelectedScene;
+            if (scene != null && !scene.IsPlayerLoaded)
+            {
+                scene.PendingSeekPosition = null;
+                scene.PlayerSource = scene.File;
+                scene.IsPlayerLoaded = true;
+            }
+
+            ViewModel.VrSettings.SelectedPlayerMode = VideoPlayerMode.VrSpherical;
+
+            try
+            {
+                _openXrCoordinator.StartHeadset(
+                    FocusVrPlayer.Session,
+                    () => ViewModel.VrSettings.CurrentFormatSettings,
+                    () => ViewModel.SelectedScene,
+                    DispatcherQueue);
+            }
+            catch (Exception exception)
+            {
+                await AppLauncherHelper.ShowErrorDialogAsync($"Could not start VR headset playback: {exception.Message}", XamlRoot);
+            }
+        }
+
+        private void OpenXrCoordinator_HeadsetStateChanged(object? sender, EventArgs eventArgs)
+        {
+            if (ViewModel == null || _openXrCoordinator == null)
+            {
+                return;
+            }
+
+            ViewModel.VrSettings.IsHeadsetActive = _openXrCoordinator.IsHeadsetActive;
+            ViewModel.VrSettings.HeadsetStatusMessage = _openXrCoordinator.StatusMessage;
+        }
+
+        private void DisposeOpenXrCoordinator()
+        {
+            if (_openXrCoordinator == null)
+            {
+                return;
+            }
+
+            _openXrCoordinator.HeadsetStateChanged -= OpenXrCoordinator_HeadsetStateChanged;
+            _openXrCoordinator.Dispose();
+            _openXrCoordinator = null;
         }
 
         private void VrFormatDropDownButton_Click(object sender, RoutedEventArgs eventArgs)

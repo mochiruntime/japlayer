@@ -47,7 +47,8 @@ namespace Japlayer.ViewModels
             IMediaHighlightProvider highlightProvider,
             IDatabaseChangeMonitor? databaseChangeMonitor = null,
             IMessenger? messenger = null,
-            IVrFormatDetector? vrFormatDetector = null)
+            IVrFormatDetector? vrFormatDetector = null,
+            OpenXr.Contracts.IOpenXrRuntimeDetector? openXrRuntimeDetector = null)
         {
             _libraryItem = libraryItem;
             _imageProvider = imageProvider;
@@ -61,7 +62,8 @@ namespace Japlayer.ViewModels
             VrSettings = new VrPlaybackSettingsViewModel(
                 _sceneProvider,
                 vrFormatDetector ?? new Helpers.VrFormatDetector(),
-                _databaseChangeMonitor);
+                _databaseChangeMonitor,
+                openXrRuntimeDetector);
 
             GalleryImages.CollectionChanged += (_, _) =>
             {

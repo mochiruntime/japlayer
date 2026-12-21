@@ -1,10 +1,11 @@
 cbuffer VrConstants : register(b0)
 {
     row_major float4x4 ViewRotation;
-    float HalfTanHorizontalFov;
-    float HalfTanVerticalFov;
+    float4 TanFovBounds; // x=tanLeft, y=tanRight, z=tanDown, w=tanUp
     float ArcAngleRadians;
     float IsFull360;
+    float ConvertSrgbToLinear;
+    float Padding;
     float2 UvScale;
     float2 UvOffset;
 };
@@ -35,12 +36,20 @@ VertexOutput VsMain(uint vertexId : SV_VertexID)
     return output;
 }
 
+float3 SrgbToLinear(float3 srgb)
+{
+    float3 low = srgb / 12.92;
+    float3 high = pow(abs((srgb + 0.055) / 1.055), 2.4);
+    return lerp(low, high, step(0.04045, srgb));
+}
+
 float4 PsMain(VertexOutput input) : SV_Target
 {
-    // Ray direction in camera space (+X right, +Y up, +Z forward).
+    // Interpolate asymmetric frustum tangent bounds (+X right, +Y up, +Z forward).
+    float2 ndc01 = input.Ndc * 0.5 + 0.5;
     float3 viewRay = normalize(float3(
-        input.Ndc.x * HalfTanHorizontalFov,
-        input.Ndc.y * HalfTanVerticalFov,
+        lerp(TanFovBounds.x, TanFovBounds.y, ndc01.x),
+        lerp(TanFovBounds.z, TanFovBounds.w, ndc01.y),
         1.0));
 
     float3 worldRay = normalize(mul(float4(viewRay, 0.0), ViewRotation).xyz);
@@ -59,5 +68,10 @@ float4 PsMain(VertexOutput input) : SV_Target
     }
 
     float2 sampleUv = UvOffset + (float2(saturate(normalizedU), saturate(normalizedV)) * UvScale);
-    return VideoTexture.Sample(VideoSampler, sampleUv);
+    float4 color = VideoTexture.Sample(VideoSampler, sampleUv);
+    if (ConvertSrgbToLinear > 0.5)
+    {
+        color.rgb = SrgbToLinear(color.rgb);
+    }
+    return color;
 }

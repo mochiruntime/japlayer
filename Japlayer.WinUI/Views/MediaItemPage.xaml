@@ -521,6 +521,15 @@
                                                         FontSize="12"
                                                         Padding="10,4"/>
 
+                                        <!-- OpenXR Headset Toggle (visible only for VR-tagged items) -->
+                                        <Button x:Name="HeadsetToggleButton"
+                                                AutomationProperties.AutomationId="HeadsetToggleButton"
+                                                Visibility="{x:Bind ViewModel.VrSettings.IsVr, Mode=OneWay}"
+                                                Content="{x:Bind ViewModel.VrSettings.HeadsetButtonText, Mode=OneWay}"
+                                                Click="HeadsetToggleButton_Click"
+                                                FontSize="12"
+                                                Padding="10,4"/>
+
                                         <Button AutomationProperties.AutomationId="SceneOpenInButton"
                                                 Content="Open in..."
                                                 Click="OpenIn_Click"

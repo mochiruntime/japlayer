@@ -10,4 +10,5 @@
   </Folder>
   <Project Path="Japlayer.Data\Japlayer.Data.csproj" />
   <Project Path="Japlayer.CLI\Japlayer.CLI.csproj" />
+  <Project Path="Japlayer.OpenXr\Japlayer.OpenXr.csproj" />
 </Solution>

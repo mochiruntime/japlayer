@@ -8,6 +8,7 @@ using Japlayer.Data.Models;
 using Japlayer.Helpers;
 using Japlayer.Rendering;
 using Japlayer.ViewModels;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -26,9 +27,9 @@ namespace Japlayer.Controls
         private const double DragDegreesPerPixel = 0.22;
         private const double ZoomDegreesPerWheelDelta = 0.04;
 
-        private readonly VrVideoFrameBridge _frameBridge = new();
-        private readonly VrSphericalRenderer _renderer = new();
+        private readonly VrPlaybackSession _session = new();
         private readonly DispatcherTimer _positionTimer;
+        private readonly ILogger<VrPlayerControl>? _logger;
 
         private VrCameraState _camera = VrCameraState.Default;
         private VrFormatSettings _formatSettings = VrFormatSettings.Default;
@@ -40,7 +41,8 @@ namespace Japlayer.Controls
         private double _lastPanelWidth;
         private double _lastPanelHeight;
         private bool _isInitialized;
-        private bool _isDisposed;
+        private volatile bool _isPanelLoaded;
+        private volatile bool _isDisposed;
         private string? _pendingSourcePath;
         private string? _appliedSourcePath;
         private TimeSpan? _pendingSeekPosition;
@@ -48,6 +50,7 @@ namespace Japlayer.Controls
 
         public VrPlayerControl()
         {
+            _logger = App.GetService<ILogger<VrPlayerControl>>();
             InitializeComponent();
 
             _positionTimer = new DispatcherTimer
@@ -56,8 +59,8 @@ namespace Japlayer.Controls
             };
             _positionTimer.Tick += PositionTimer_Tick;
 
-            _frameBridge.FrameUpdated += FrameBridge_FrameUpdated;
-            _renderer.DeviceLost += Renderer_DeviceLost;
+            _session.FrameBridge.FrameUpdated += FrameBridge_FrameUpdated;
+            _session.Renderer.DeviceLost += Renderer_DeviceLost;
 
             Loaded += VrPlayerControl_Loaded;
             Unloaded += VrPlayerControl_Unloaded;
@@ -67,7 +70,8 @@ namespace Japlayer.Controls
         public event EventHandler? FullScreenToggleRequested;
         public event EventHandler? Activated;
 
-        public MediaPlayer? MediaPlayer => _frameBridge.MediaPlayer;
+        public VrPlaybackSession Session => _session;
+        public MediaPlayer? MediaPlayer => _session.MediaPlayer;
         public FrameworkElement HostElement => this;
         public double NormalSeekResolution => SlowSeekIntervalSeconds;
         public double ModifierSeekResolution => FastSeekIntervalSeconds;
@@ -109,7 +113,7 @@ namespace Japlayer.Controls
             _pendingSeekPosition = null;
             StatusOverlay.Visibility = Visibility.Collapsed;
 
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player != null)
             {
                 try
@@ -132,6 +136,8 @@ namespace Japlayer.Controls
 
         private void VrPlayerControl_Loaded(object sender, RoutedEventArgs e)
         {
+            _logger?.LogInformation("VrPlayerControl loaded (headsetActive={HeadsetActive}, initialized={Initialized})", _session.IsHeadsetRenderingActive, _isInitialized);
+            _isPanelLoaded = true;
             EnsureInitialized();
             AttachSwapChainIfReady();
             // Do not reload the source when reparented (e.g. entering/exiting fullscreen).
@@ -147,7 +153,12 @@ namespace Japlayer.Controls
         protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
             new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 
-        private void VrPlayerControl_Unloaded(object sender, RoutedEventArgs e) => _positionTimer.Stop();
+        private void VrPlayerControl_Unloaded(object sender, RoutedEventArgs e)
+        {
+            _logger?.LogInformation("VrPlayerControl unloaded (headsetActive={HeadsetActive})", _session.IsHeadsetRenderingActive);
+            _isPanelLoaded = false;
+            _positionTimer.Stop();
+        }
 
         private void EnsureInitialized()
         {
@@ -158,13 +169,9 @@ namespace Japlayer.Controls
 
             try
             {
-                _frameBridge.Initialize();
-                if (_frameBridge.Device != null && _frameBridge.DeviceContext != null)
-                {
-                    _renderer.Initialize(_frameBridge.Device, _frameBridge.DeviceContext);
-                }
+                _session.EnsureInitialized();
 
-                var player = _frameBridge.MediaPlayer;
+                var player = _session.MediaPlayer;
                 if (player != null)
                 {
                     player.MediaOpened += MediaPlayer_MediaOpened;
@@ -191,13 +198,16 @@ namespace Japlayer.Controls
             var scale = LayoutHelper.GetRasterizationScale(RenderPanel);
             var pixelWidth = Math.Max(1, (int)Math.Floor(RenderPanel.ActualWidth * scale));
             var pixelHeight = Math.Max(1, (int)Math.Floor(RenderPanel.ActualHeight * scale));
-            _renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
+            lock (_session.GpuLock)
+            {
+                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
+            }
             RenderCurrentFrame();
         }
 
         private void ApplyPendingSource()
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null)
             {
                 return;
@@ -263,8 +273,11 @@ namespace Japlayer.Controls
             var scale = LayoutHelper.GetRasterizationScale(RenderPanel);
             var pixelWidth = Math.Max(1, (int)Math.Floor(e.NewSize.Width * scale));
             var pixelHeight = Math.Max(1, (int)Math.Floor(e.NewSize.Height * scale));
-            _renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
-            _renderer.Resize(pixelWidth, pixelHeight);
+            lock (_session.GpuLock)
+            {
+                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
+                _session.Renderer.Resize(pixelWidth, pixelHeight);
+            }
             RenderCurrentFrame();
         }
 
@@ -279,9 +292,10 @@ namespace Japlayer.Controls
                     return;
                 }
 
-                var resumePosition = _frameBridge.MediaPlayer?.PlaybackSession.Position;
-                var wasPlaying = _frameBridge.MediaPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+                var resumePosition = _session.MediaPlayer?.PlaybackSession.Position;
+                var wasPlaying = _session.MediaPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
                 _isInitialized = false;
+                _session.Reset();
                 EnsureInitialized();
                 AttachSwapChainIfReady();
                 if (!string.IsNullOrWhiteSpace(_pendingSourcePath))
@@ -295,14 +309,19 @@ namespace Japlayer.Controls
 
         private void RenderCurrentFrame()
         {
-            if (!_isInitialized || _isDisposed)
+            if (!_isInitialized || _isDisposed || !_isPanelLoaded || _session.IsHeadsetRenderingActive)
             {
                 return;
             }
 
-            _frameBridge.ExecuteWithFrameSrv(frameSrv =>
+            _session.FrameBridge.ExecuteWithFrameSrv(frameSrv =>
             {
-                _renderer.RenderToSwapChain(frameSrv, _camera, _formatSettings);
+                if (_isDisposed || !_isPanelLoaded || _session.IsHeadsetRenderingActive)
+                {
+                    return;
+                }
+
+                _session.Renderer.RenderToSwapChain(frameSrv, _camera, _formatSettings);
             });
         }
 
@@ -353,7 +372,7 @@ namespace Japlayer.Controls
 
         private void PositionTimer_Tick(object? sender, object e)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null || _isUserScrubbing)
             {
                 return;
@@ -491,7 +510,7 @@ namespace Japlayer.Controls
 
         private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null)
             {
                 return;
@@ -516,7 +535,7 @@ namespace Japlayer.Controls
 
         private async void SaveHighlightButton_Click(object sender, RoutedEventArgs e)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null || DataContext is not MediaSceneViewModel sceneViewModel)
             {
                 return;
@@ -528,7 +547,7 @@ namespace Japlayer.Controls
 
         private void SkipToNextHighlightButton_Click(object sender, RoutedEventArgs e)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null || DataContext is not MediaSceneViewModel sceneViewModel || !sceneViewModel.Highlights.Any())
             {
                 return;
@@ -545,7 +564,7 @@ namespace Japlayer.Controls
 
         private void SeekBy(double deltaSeconds)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null)
             {
                 return;
@@ -560,7 +579,7 @@ namespace Japlayer.Controls
 
         private void SeekTo(TimeSpan position)
         {
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null)
             {
                 return;
@@ -612,7 +631,7 @@ namespace Japlayer.Controls
         {
             HighlightsCanvas.Children.Clear();
 
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player == null || DataContext is not MediaSceneViewModel sceneViewModel || sceneViewModel.Highlights.Count == 0)
             {
                 return;
@@ -762,6 +781,8 @@ namespace Japlayer.Controls
             }
 
             _isDisposed = true;
+            _isPanelLoaded = false;
+            _logger?.LogInformation("VrPlayerControl disposing.");
             _positionTimer.Stop();
             _positionTimer.Tick -= PositionTimer_Tick;
 
@@ -771,7 +792,7 @@ namespace Japlayer.Controls
                 _subscribedSceneViewModel = null;
             }
 
-            var player = _frameBridge.MediaPlayer;
+            var player = _session.MediaPlayer;
             if (player != null)
             {
                 player.MediaOpened -= MediaPlayer_MediaOpened;
@@ -779,11 +800,10 @@ namespace Japlayer.Controls
                 player.PlaybackSession.PlaybackStateChanged -= PlaybackSession_PlaybackStateChanged;
             }
 
-            _frameBridge.FrameUpdated -= FrameBridge_FrameUpdated;
-            _renderer.DeviceLost -= Renderer_DeviceLost;
+            _session.FrameBridge.FrameUpdated -= FrameBridge_FrameUpdated;
+            _session.Renderer.DeviceLost -= Renderer_DeviceLost;
 
-            _renderer.Dispose();
-            _frameBridge.Dispose();
+            _session.Dispose();
         }
     }
 }

@@ -76,6 +76,7 @@ namespace Japlayer
             services.AddTransient<Data.Contracts.IDatabaseVersionTracker, SqliteDatabaseVersionTracker>();
             services.AddSingleton<IDatabaseChangeMonitor, DatabaseChangeMonitor>();
             services.AddSingleton<IVrFormatDetector, Helpers.VrFormatDetector>();
+            services.AddSingleton<OpenXr.Contracts.IOpenXrRuntimeDetector, OpenXr.OpenXrRuntimeDetector>();
             services.AddSingleton<IMessenger>(WeakReferenceMessenger.Default);
 
             // ViewModels

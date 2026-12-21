@@ -23,10 +23,11 @@ namespace Japlayer.Rendering
         private struct VrConstantBufferData
         {
             public Matrix4x4 ViewRotation;
-            public float HalfTanHorizontalFov;
-            public float HalfTanVerticalFov;
+            public Vector4 TanFovBounds; // x=tanLeft, y=tanRight, z=tanDown, w=tanUp
             public float ArcAngleRadians;
             public float IsFull360;
+            public float ConvertSrgbToLinear;
+            public float Padding;
             public Vector2 UvScale;
             public Vector2 UvOffset;
         }
@@ -40,7 +41,6 @@ namespace Japlayer.Rendering
             public int SetSwapChain(IntPtr swapChain);
         }
 
-        private readonly object _renderLock = new();
         private ID3D11Device? _device;
         private ID3D11DeviceContext? _deviceContext;
         private ID3D11VertexShader? _vertexShader;
@@ -57,181 +57,196 @@ namespace Japlayer.Rendering
 
         public event EventHandler? DeviceLost;
 
+        /// <summary>
+        /// Caller must hold the shared GPU context lock.
+        /// </summary>
         public void Initialize(ID3D11Device device, ID3D11DeviceContext deviceContext)
         {
-            lock (_renderLock)
-            {
-                ObjectDisposedException.ThrowIf(_isDisposed, this);
-                ReleasePipelineResources();
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            ReleasePipelineResources();
 
-                _device = device;
-                _deviceContext = deviceContext;
+            _device = device;
+            _deviceContext = deviceContext;
 
-                var vertexShaderBytes = LoadEmbeddedResource(VertexShaderResourceName);
-                var pixelShaderBytes = LoadEmbeddedResource(PixelShaderResourceName);
+            var vertexShaderBytes = LoadEmbeddedResource(VertexShaderResourceName);
+            var pixelShaderBytes = LoadEmbeddedResource(PixelShaderResourceName);
 
-                _vertexShader = device.CreateVertexShader(vertexShaderBytes);
-                _pixelShader = device.CreatePixelShader(pixelShaderBytes);
+            _vertexShader = device.CreateVertexShader(vertexShaderBytes);
+            _pixelShader = device.CreatePixelShader(pixelShaderBytes);
 
-                var constantBufferDescription = new BufferDescription(
-                    (uint)Marshal.SizeOf<VrConstantBufferData>(),
-                    BindFlags.ConstantBuffer,
-                    ResourceUsage.Dynamic,
-                    CpuAccessFlags.Write);
-                _constantBuffer = device.CreateBuffer(constantBufferDescription);
+            var constantBufferDescription = new BufferDescription(
+                (uint)Marshal.SizeOf<VrConstantBufferData>(),
+                BindFlags.ConstantBuffer,
+                ResourceUsage.Dynamic,
+                CpuAccessFlags.Write);
+            _constantBuffer = device.CreateBuffer(constantBufferDescription);
 
-                var samplerDescription = new SamplerDescription(
-                    Filter.MinMagMipLinear,
-                    TextureAddressMode.Clamp,
-                    TextureAddressMode.Clamp,
-                    TextureAddressMode.Clamp);
-                _samplerState = device.CreateSamplerState(samplerDescription);
+            var samplerDescription = new SamplerDescription(
+                Filter.MinMagMipLinear,
+                TextureAddressMode.Clamp,
+                TextureAddressMode.Clamp,
+                TextureAddressMode.Clamp);
+            _samplerState = device.CreateSamplerState(samplerDescription);
 
-                var rasterizerDescription = new RasterizerDescription(CullMode.None, FillMode.Solid);
-                _rasterizerState = device.CreateRasterizerState(rasterizerDescription);
-            }
+            var rasterizerDescription = new RasterizerDescription(CullMode.None, FillMode.Solid);
+            _rasterizerState = device.CreateRasterizerState(rasterizerDescription);
         }
 
+        /// <summary>
+        /// Caller must hold the shared GPU context lock.
+        /// </summary>
         public void AttachSwapChainPanel(SwapChainPanel panel, int pixelWidth, int pixelHeight)
         {
-            lock (_renderLock)
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            if (_device == null)
             {
-                ObjectDisposedException.ThrowIf(_isDisposed, this);
-                if (_device == null)
-                {
-                    return;
-                }
-
-                _attachedPanel = panel;
-                var safeWidth = Math.Max(1, pixelWidth);
-                var safeHeight = Math.Max(1, pixelHeight);
-
-                if (_swapChain != null)
-                {
-                    ResizeSwapChainInternal(safeWidth, safeHeight);
-                    BindSwapChainToPanel(panel);
-                    return;
-                }
-
-                using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
-                using var adapter = dxgiDevice.GetAdapter();
-                using var factory = adapter.GetParent<IDXGIFactory2>();
-
-                var swapChainDescription = new SwapChainDescription1
-                {
-                    Width = (uint)safeWidth,
-                    Height = (uint)safeHeight,
-                    Format = Format.B8G8R8A8_UNorm,
-                    Stereo = false,
-                    SampleDescription = new SampleDescription(1, 0),
-                    BufferUsage = Usage.RenderTargetOutput,
-                    BufferCount = 2,
-                    Scaling = Scaling.Stretch,
-                    SwapEffect = SwapEffect.FlipSequential,
-                    AlphaMode = AlphaMode.Ignore
-                };
-
-                _swapChain = factory.CreateSwapChainForComposition(_device, swapChainDescription);
-                _swapChainWidth = safeWidth;
-                _swapChainHeight = safeHeight;
-                CreateBackBufferRtv();
-                BindSwapChainToPanel(panel);
+                return;
             }
+
+            _attachedPanel = panel;
+            var safeWidth = Math.Max(1, pixelWidth);
+            var safeHeight = Math.Max(1, pixelHeight);
+
+            if (_swapChain != null)
+            {
+                ResizeSwapChainInternal(safeWidth, safeHeight);
+                BindSwapChainToPanel(panel);
+                return;
+            }
+
+            using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDevice.GetAdapter();
+            using var factory = adapter.GetParent<IDXGIFactory2>();
+
+            var swapChainDescription = new SwapChainDescription1
+            {
+                Width = (uint)safeWidth,
+                Height = (uint)safeHeight,
+                Format = Format.B8G8R8A8_UNorm,
+                Stereo = false,
+                SampleDescription = new SampleDescription(1, 0),
+                BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2,
+                Scaling = Scaling.Stretch,
+                SwapEffect = SwapEffect.FlipSequential,
+                AlphaMode = AlphaMode.Ignore
+            };
+
+            _swapChain = factory.CreateSwapChainForComposition(_device, swapChainDescription);
+            _swapChainWidth = safeWidth;
+            _swapChainHeight = safeHeight;
+            CreateBackBufferRtv();
+            BindSwapChainToPanel(panel);
         }
 
+        /// <summary>
+        /// Caller must hold the shared GPU context lock.
+        /// </summary>
         public void Resize(int pixelWidth, int pixelHeight)
         {
-            lock (_renderLock)
+            if (_isDisposed || _swapChain == null)
             {
-                if (_isDisposed || _swapChain == null)
-                {
-                    return;
-                }
-
-                var safeWidth = Math.Max(1, pixelWidth);
-                var safeHeight = Math.Max(1, pixelHeight);
-                if (safeWidth == _swapChainWidth && safeHeight == _swapChainHeight)
-                {
-                    return;
-                }
-
-                ResizeSwapChainInternal(safeWidth, safeHeight);
+                return;
             }
+
+            var safeWidth = Math.Max(1, pixelWidth);
+            var safeHeight = Math.Max(1, pixelHeight);
+            if (safeWidth == _swapChainWidth && safeHeight == _swapChainHeight)
+            {
+                return;
+            }
+
+            ResizeSwapChainInternal(safeWidth, safeHeight);
         }
 
+        /// <summary>
+        /// Caller must hold the shared GPU context lock.
+        /// </summary>
         public void RenderToSwapChain(
             ID3D11ShaderResourceView? frameShaderResourceView,
             VrCameraState camera,
             VrFormatSettings formatSettings)
         {
-            lock (_renderLock)
+            if (_isDisposed || _deviceContext == null || _swapChain == null || _backBufferRtv == null)
             {
-                if (_isDisposed || _deviceContext == null || _swapChain == null || _backBufferRtv == null)
-                {
-                    return;
-                }
+                return;
+            }
 
-                var aspectRatio = _swapChainHeight > 0
-                    ? (double)_swapChainWidth / _swapChainHeight
-                    : 16.0 / 9.0;
+            var aspectRatio = _swapChainHeight > 0
+                ? (double)_swapChainWidth / _swapChainHeight
+                : 16.0 / 9.0;
 
-                RenderInternal(
-                    _backBufferRtv,
-                    _swapChainWidth,
-                    _swapChainHeight,
-                    aspectRatio,
-                    frameShaderResourceView,
-                    camera,
-                    formatSettings);
+            var clampedCamera = VrProjectionMath.ClampCamera(camera, formatSettings.ProjectionType);
+            var tanFovBounds = CreateSymmetricTanFovBounds(clampedCamera.HorizontalFovDegrees, aspectRatio);
+            var viewRotation = VrProjectionMath.CreateViewRotationMatrix(clampedCamera);
 
-                var presentResult = _swapChain.Present(0, PresentFlags.None);
-                if (presentResult.Failure &&
-                    (presentResult == Vortice.DXGI.ResultCode.DeviceRemoved ||
-                     presentResult == Vortice.DXGI.ResultCode.DeviceReset))
-                {
-                    DeviceLost?.Invoke(this, EventArgs.Empty);
-                }
+            RenderInternal(
+                _backBufferRtv,
+                _swapChainWidth,
+                _swapChainHeight,
+                viewRotation,
+                tanFovBounds,
+                frameShaderResourceView,
+                formatSettings,
+                convertSrgbToLinear: false);
+
+            var presentResult = _swapChain.Present(0, PresentFlags.None);
+            if (presentResult.Failure &&
+                (presentResult == Vortice.DXGI.ResultCode.DeviceRemoved ||
+                 presentResult == Vortice.DXGI.ResultCode.DeviceReset))
+            {
+                DeviceLost?.Invoke(this, EventArgs.Empty);
             }
         }
 
         /// <summary>
-        /// UI-agnostic render entry point usable by both desktop SwapChainPanel and future OpenXR swapchains.
+        /// UI-agnostic render entry point usable by OpenXR stereo swapchains (asymmetric FOV + pose).
+        /// Caller must hold the shared GPU context lock.
         /// </summary>
         public void RenderToTarget(
             ID3D11RenderTargetView renderTargetView,
             int targetWidth,
             int targetHeight,
-            double aspectRatio,
+            Matrix4x4 viewRotation,
+            Vector4 tanFovBounds,
             ID3D11ShaderResourceView? frameShaderResourceView,
-            VrCameraState camera,
-            VrFormatSettings formatSettings)
+            VrFormatSettings formatSettings,
+            bool convertSrgbToLinear = false)
         {
-            lock (_renderLock)
+            if (_isDisposed || _deviceContext == null)
             {
-                if (_isDisposed || _deviceContext == null)
-                {
-                    return;
-                }
-
-                RenderInternal(
-                    renderTargetView,
-                    targetWidth,
-                    targetHeight,
-                    aspectRatio,
-                    frameShaderResourceView,
-                    camera,
-                    formatSettings);
+                return;
             }
+
+            RenderInternal(
+                renderTargetView,
+                targetWidth,
+                targetHeight,
+                viewRotation,
+                tanFovBounds,
+                frameShaderResourceView,
+                formatSettings,
+                convertSrgbToLinear);
+        }
+
+        public static Vector4 CreateSymmetricTanFovBounds(double horizontalFovDegrees, double aspectRatio)
+        {
+            var halfHorizontalFovRad = (horizontalFovDegrees * Math.PI / 180.0) * 0.5;
+            var halfTanHorizontal = (float)Math.Tan(halfHorizontalFovRad);
+            var safeAspect = aspectRatio > 0.01 ? (float)aspectRatio : 16f / 9f;
+            var halfTanVertical = halfTanHorizontal / safeAspect;
+            return new Vector4(-halfTanHorizontal, halfTanHorizontal, -halfTanVertical, halfTanVertical);
         }
 
         private void RenderInternal(
             ID3D11RenderTargetView renderTargetView,
             int targetWidth,
             int targetHeight,
-            double aspectRatio,
+            Matrix4x4 viewRotation,
+            Vector4 tanFovBounds,
             ID3D11ShaderResourceView? frameShaderResourceView,
-            VrCameraState camera,
-            VrFormatSettings formatSettings)
+            VrFormatSettings formatSettings,
+            bool convertSrgbToLinear)
         {
             if (_deviceContext == null ||
                 _vertexShader == null ||
@@ -255,20 +270,15 @@ namespace Japlayer.Rendering
             _deviceContext.RSSetViewport(viewport);
             _deviceContext.RSSetState(_rasterizerState);
 
-            var clampedCamera = VrProjectionMath.ClampCamera(camera, formatSettings.ProjectionType);
             var uvTransform = VrProjectionMath.GetUvTransform(formatSettings.StereoLayout, formatSettings.EyeSelection);
-            var halfHorizontalFovRad = (clampedCamera.HorizontalFovDegrees * Math.PI / 180.0) * 0.5;
-            var halfTanHorizontal = (float)Math.Tan(halfHorizontalFovRad);
-            var safeAspect = aspectRatio > 0.01 ? (float)aspectRatio : 16f / 9f;
-            var halfTanVertical = halfTanHorizontal / safeAspect;
-
             var constants = new VrConstantBufferData
             {
-                ViewRotation = VrProjectionMath.CreateViewRotationMatrix(clampedCamera),
-                HalfTanHorizontalFov = halfTanHorizontal,
-                HalfTanVerticalFov = halfTanVertical,
+                ViewRotation = viewRotation,
+                TanFovBounds = tanFovBounds,
                 ArcAngleRadians = VrProjectionMath.GetArcAngleRadians(formatSettings.ProjectionType),
                 IsFull360 = formatSettings.ProjectionType == VrProjectionType.Degrees360 ? 1.0f : 0.0f,
+                ConvertSrgbToLinear = convertSrgbToLinear ? 1.0f : 0.0f,
+                Padding = 0.0f,
                 UvScale = uvTransform.Scale,
                 UvOffset = uvTransform.Offset
             };
@@ -293,6 +303,7 @@ namespace Japlayer.Rendering
 
             _deviceContext.Draw(3, 0);
             _deviceContext.PSSetShaderResource(0, null!);
+            _deviceContext.OMSetRenderTargets((ID3D11RenderTargetView)null!);
         }
 
         private void ResizeSwapChainInternal(int width, int height)
@@ -392,16 +403,13 @@ namespace Japlayer.Rendering
 
         public void Dispose()
         {
-            lock (_renderLock)
+            if (_isDisposed)
             {
-                if (_isDisposed)
-                {
-                    return;
-                }
-
-                _isDisposed = true;
-                ReleasePipelineResources();
+                return;
             }
+
+            _isDisposed = true;
+            ReleasePipelineResources();
         }
     }
 }

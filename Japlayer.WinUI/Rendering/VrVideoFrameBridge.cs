@@ -18,7 +18,7 @@ namespace Japlayer.Rendering
         [DllImport("d3d11.dll", EntryPoint = "CreateDirect3D11SurfaceFromDXGISurface", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
         private static extern uint CreateDirect3D11SurfaceFromDXGISurface(IntPtr dxgiSurface, out IntPtr graphicsSurface);
 
-        private readonly object _frameLock = new();
+        private object _gpuLock = new();
         private ID3D11Device? _device;
         private ID3D11DeviceContext? _deviceContext;
         private IDirect3DDevice? _winrtDevice;
@@ -27,19 +27,27 @@ namespace Japlayer.Rendering
         private IDirect3DSurface? _frameSurface;
         private int _frameWidth;
         private int _frameHeight;
+        private long? _activeAdapterLuid;
         private MediaPlayer? _mediaPlayer;
         private bool _isDisposed;
 
         public event EventHandler? FrameUpdated;
 
+        public object GpuLock => _gpuLock;
         public ID3D11Device? Device => _device;
         public ID3D11DeviceContext? DeviceContext => _deviceContext;
+        public long? ActiveAdapterLuid => _activeAdapterLuid;
         public MediaPlayer? MediaPlayer => _mediaPlayer;
         public bool HasFrame => _frameShaderResourceView != null;
 
-        public void Initialize()
+        public void Initialize(long? adapterLuid = null, object? sharedGpuLock = null)
         {
-            lock (_frameLock)
+            if (sharedGpuLock != null)
+            {
+                _gpuLock = sharedGpuLock;
+            }
+
+            lock (_gpuLock)
             {
                 ObjectDisposedException.ThrowIf(_isDisposed, this);
                 ReleaseResources();
@@ -50,15 +58,25 @@ namespace Japlayer.Rendering
                     FeatureLevel.Level_11_0
                 };
 
+                using var adapter = adapterLuid.HasValue ? FindAdapterByLuid(adapterLuid.Value) : null;
+                var driverType = adapter != null ? DriverType.Unknown : DriverType.Hardware;
+
                 D3D11.D3D11CreateDevice(
-                    null,
-                    DriverType.Hardware,
+                    adapter,
+                    driverType,
                     DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
                     featureLevels,
                     out _device,
                     out _deviceContext).CheckError();
 
+                // Required when sharing ID3D11Device across Media Foundation, WinUI, and OpenXR/SteamVR.
+                using var multithread = _deviceContext.QueryInterfaceOrNull<ID3D11Multithread>();
+                multithread?.SetMultithreadProtected(true);
+
                 using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+                using var activeAdapter = dxgiDevice.GetAdapter();
+                _activeAdapterLuid = (long)activeAdapter.Description.Luid;
+
                 var deviceResult = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out var graphicsDevicePointer);
                 Marshal.ThrowExceptionForHR((int)deviceResult);
                 try
@@ -84,7 +102,7 @@ namespace Japlayer.Rendering
 
         public void ExecuteWithFrameSrv(Action<ID3D11ShaderResourceView?> action)
         {
-            lock (_frameLock)
+            lock (_gpuLock)
             {
                 if (_isDisposed)
                 {
@@ -95,10 +113,25 @@ namespace Japlayer.Rendering
             }
         }
 
+        private static IDXGIAdapter1? FindAdapterByLuid(long targetLuid)
+        {
+            using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            for (uint index = 0; factory.EnumAdapters1(index, out var adapter).Success; index++)
+            {
+                if ((long)adapter.Description1.Luid == targetLuid)
+                {
+                    return adapter;
+                }
+                adapter.Dispose();
+            }
+
+            return null;
+        }
+
         private void MediaPlayer_VideoFrameAvailable(MediaPlayer sender, object args)
         {
             var updated = false;
-            lock (_frameLock)
+            lock (_gpuLock)
             {
                 if (_isDisposed || _device == null || _winrtDevice == null)
                 {
@@ -211,11 +244,12 @@ namespace Japlayer.Rendering
             _deviceContext = null;
             _device?.Dispose();
             _device = null;
+            _activeAdapterLuid = null;
         }
 
         public void Dispose()
         {
-            lock (_frameLock)
+            lock (_gpuLock)
             {
                 if (_isDisposed)
                 {

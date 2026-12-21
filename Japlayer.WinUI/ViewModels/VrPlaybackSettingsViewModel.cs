@@ -14,11 +14,13 @@ namespace Japlayer.ViewModels
     public partial class VrPlaybackSettingsViewModel(
         IMediaSceneProvider sceneProvider,
         IVrFormatDetector formatDetector,
-        IDatabaseChangeMonitor? databaseChangeMonitor = null) : ObservableObject
+        IDatabaseChangeMonitor? databaseChangeMonitor = null,
+        OpenXr.Contracts.IOpenXrRuntimeDetector? openXrRuntimeDetector = null) : ObservableObject
     {
         private readonly IMediaSceneProvider _sceneProvider = sceneProvider;
         private readonly IVrFormatDetector _formatDetector = formatDetector;
         private readonly IDatabaseChangeMonitor? _databaseChangeMonitor = databaseChangeMonitor;
+        private readonly OpenXr.Contracts.IOpenXrRuntimeDetector? _openXrRuntimeDetector = openXrRuntimeDetector;
 
         private string? _activeMediaId;
         private int? _activeSceneNumber;
@@ -55,6 +57,17 @@ namespace Japlayer.ViewModels
         [NotifyPropertyChangedFor(nameof(CurrentFormatSettings))]
         [NotifyPropertyChangedFor(nameof(FormatSummaryText))]
         public partial VrEyeSelection EyeSelection { get; set; } = VrEyeSelection.Left;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HeadsetButtonText))]
+        public partial bool IsHeadsetActive { get; set; }
+
+        [ObservableProperty]
+        public partial string? HeadsetStatusMessage { get; set; }
+
+        public bool CanUseHeadset => _openXrRuntimeDetector?.DetectRuntime().IsAvailable ?? false;
+
+        public string HeadsetButtonText => IsHeadsetActive ? "Exit Headset" : "Play in Headset";
 
         public bool IsVrModeActive => IsVr && SelectedPlayerMode == VideoPlayerMode.VrSpherical;
         public bool IsStandard2DModeActive => !IsVrModeActive;

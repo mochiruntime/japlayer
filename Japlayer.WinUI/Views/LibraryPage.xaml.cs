@@ -117,7 +117,8 @@ namespace Japlayer.Views
             {
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
                 Visibility = Visibility.Collapsed,
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             };
 
             var dialog = new ContentDialog

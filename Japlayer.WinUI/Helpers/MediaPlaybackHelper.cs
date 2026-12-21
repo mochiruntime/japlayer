@@ -49,5 +49,25 @@ namespace Japlayer.Helpers
 
             return nextHighlight.Value;
         }
+
+        public static double? GetPreviousHighlightTime(double currentSeconds, IEnumerable<int> highlights)
+        {
+            if (highlights == null || !highlights.Any())
+            {
+                return null;
+            }
+
+            var sortedHighlights = highlights.OrderBy(timestamp => timestamp).ToList();
+
+            // Find the last highlight strictly before the current playback position (with a small grace buffer)
+            var previousHighlight = sortedHighlights
+                .Cast<int?>()
+                .LastOrDefault(timestamp => timestamp < currentSeconds - 1.5);
+
+            // Loop back to the last highlight
+            previousHighlight ??= sortedHighlights.Last();
+
+            return previousHighlight.Value;
+        }
     }
 }
