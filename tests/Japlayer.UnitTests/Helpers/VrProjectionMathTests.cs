@@ -95,5 +95,41 @@ namespace Japlayer.UnitTests.Helpers
             CollectionAssert.Contains(resourceNames, "Japlayer.Shaders.VrEquirectangularVS.cso");
             CollectionAssert.Contains(resourceNames, "Japlayer.Shaders.VrEquirectangularPS.cso");
         }
+
+        [TestMethod]
+        public void ComputeFlatFitTransform_LetterboxesWiderVideo()
+        {
+            // 16:9 video in 4:3 viewport -> bars on top and bottom (Scale.X == 1, Scale.Y < 1).
+            var transform = VrProjectionMath.ComputeFlatFitTransform(1920, 1080, 800, 600);
+
+            Assert.AreEqual(1.0f, transform.Scale.X, 1e-4f);
+            Assert.AreEqual(0.75f, transform.Scale.Y, 1e-4f);
+            Assert.AreEqual(0.0f, transform.Offset.X, 1e-4f);
+            Assert.AreEqual(0.125f, transform.Offset.Y, 1e-4f);
+        }
+
+        [TestMethod]
+        public void ComputeFlatFitTransform_PillarboxesTallerVideo()
+        {
+            // 4:3 video in 16:9 viewport -> bars on left and right (Scale.X < 1, Scale.Y == 1).
+            var transform = VrProjectionMath.ComputeFlatFitTransform(800, 600, 1920, 1080);
+
+            Assert.AreEqual(0.75f, transform.Scale.X, 1e-4f);
+            Assert.AreEqual(1.0f, transform.Scale.Y, 1e-4f);
+            Assert.AreEqual(0.125f, transform.Offset.X, 1e-4f);
+            Assert.AreEqual(0.0f, transform.Offset.Y, 1e-4f);
+        }
+
+        [TestMethod]
+        public void ComputeFlatFitTransform_ExactMatchAndInvalidDimensions_ReturnIdentity()
+        {
+            var exact = VrProjectionMath.ComputeFlatFitTransform(1920, 1080, 1280, 720);
+            Assert.AreEqual(Vector2.One, exact.Scale);
+            Assert.AreEqual(Vector2.Zero, exact.Offset);
+
+            var invalid = VrProjectionMath.ComputeFlatFitTransform(0, 1080, 1280, 720);
+            Assert.AreEqual(Vector2.One, invalid.Scale);
+            Assert.AreEqual(Vector2.Zero, invalid.Offset);
+        }
     }
 }

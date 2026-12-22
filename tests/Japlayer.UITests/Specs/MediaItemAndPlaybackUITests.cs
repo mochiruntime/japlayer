@@ -109,6 +109,66 @@ namespace Japlayer.UITests.Specs
         }
 
         [TestMethod]
+        public void VrControls_AllDesktopControlsAccessibleOnVrItem()
+        {
+            Assert.IsNotNull(_mediaItemPage);
+
+            _mediaItemPage.ClickPlayOverlay();
+
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.MuteButton), "VrMuteButton should be available in transport controls.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VolumeSlider), "VrVolumeSlider should be available in transport controls.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.SkipToPreviousHighlightButton), "SkipToPreviousHighlightButton should be available in transport controls.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.HeadsetToggleButton), "HeadsetToggleButton should be visible for VR items.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VrRecenterButton), "VrRecenterButton should be visible in 3D mode.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VrSettingsButton), "VrSettingsButton should be visible for VR items.");
+        }
+
+        [TestMethod]
+        public void VrSettingsFlyout_TogglesBetween3DAnd2D_HidingRecenterAndKeepingVrControls()
+        {
+            Assert.IsNotNull(_mediaItemPage);
+
+            _mediaItemPage.ClickPlayOverlay();
+
+            var settingsButton = _mediaItemPage.WaitForElement(() => _mediaItemPage.VrSettingsButton);
+            Assert.IsNotNull(settingsButton, "VrSettingsButton should be visible for VR items.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VrRecenterButton), "VrRecenterButton should start visible in 3D mode.");
+
+            settingsButton.Invoke();
+            var mode2dToggle = _mediaItemPage.WaitForElement(() => _mediaItemPage.PlayerMode2dToggle);
+            Assert.IsNotNull(mode2dToggle, "VrPlayerMode2dToggle should appear inside VR Settings flyout.");
+
+            mode2dToggle.Toggle();
+            Assert.IsTrue(_mediaItemPage.WaitUntilHidden(() => _mediaItemPage.VrRecenterButton), "VrRecenterButton should hide in 2D Flat mode.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VrSettingsButton), "VrSettingsButton should stay visible in 2D Flat mode for VR items.");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.HeadsetToggleButton), "HeadsetToggleButton should stay visible in 2D Flat mode for VR items.");
+
+            var mode3dToggle = _mediaItemPage.WaitForElement(() => _mediaItemPage.PlayerMode3dToggle);
+            Assert.IsNotNull(mode3dToggle, "VrPlayerMode3dToggle should remain available in VR Settings flyout.");
+            mode3dToggle.Toggle();
+
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.VrRecenterButton), "VrRecenterButton should reappear when switching back to 3D Spherical.");
+        }
+
+        [TestMethod]
+        public void NonVrItem_HidesVrOnlyControls()
+        {
+            Assert.IsNotNull(_mediaItemPage);
+            Assert.IsNotNull(_libraryPage);
+
+            _mediaItemPage.ClickBack();
+            Assert.IsNotNull(_libraryPage.WaitForCard("TEST-003"), "Non-VR card TEST-003 should be present.");
+            _libraryPage.ClickCard("TEST-003");
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.BackButton), "BackButton should appear on TEST-003.");
+
+            _mediaItemPage.ClickPlayOverlay();
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.FullWindowButton), "FullWindowButton should be available on non-VR items.");
+            Assert.IsTrue(_mediaItemPage.WaitUntilHidden(() => _mediaItemPage.HeadsetToggleButton), "HeadsetToggleButton should be hidden on non-VR items.");
+            Assert.IsTrue(_mediaItemPage.WaitUntilHidden(() => _mediaItemPage.VrRecenterButton), "VrRecenterButton should be hidden on non-VR items.");
+            Assert.IsTrue(_mediaItemPage.WaitUntilHidden(() => _mediaItemPage.VrSettingsButton), "VrSettingsButton should be hidden on non-VR items.");
+        }
+
+        [TestMethod]
         public void VrPlayer_PreservesPlaybackPositionAcrossFullscreenToggle()
         {
             Assert.IsNotNull(_mediaItemPage);
@@ -164,6 +224,41 @@ namespace Japlayer.UITests.Specs
             var exitedSeconds = ParseTimestampSeconds(_mediaItemPage.PositionTextBlock?.Name);
             Assert.IsTrue(exitedSeconds >= 8.0, $"Expected position >= 8s after exiting fullscreen, got '{_mediaItemPage.PositionTextBlock?.Name}'.");
         }
+
+        [TestMethod]
+        public void VrPlayer_ResizingWindowRapidlyDuringPlayback_DoesNotCrash()
+        {
+            Assert.IsNotNull(_mediaItemPage);
+            Assert.IsNotNull(_fixture?.MainWindow);
+
+            _mediaItemPage.ClickPlayOverlay();
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.PositionTextBlock), "PositionTextBlock should be available.");
+
+            var windowHandle = _fixture.MainWindow.Properties.NativeWindowHandle.ValueOrDefault;
+            Assert.AreNotEqual(IntPtr.Zero, windowHandle, "Main window handle should be valid.");
+
+            var sizes = new[]
+            {
+                (Width: 1100, Height: 700),
+                (Width: 1360, Height: 820),
+                (Width: 960, Height: 620),
+                (Width: 1280, Height: 780),
+                (Width: 1020, Height: 660),
+                (Width: 1280, Height: 720)
+            };
+
+            foreach (var (width, height) in sizes)
+            {
+                SetWindowPos(windowHandle, IntPtr.Zero, 0, 0, width, height, 0x0002 | 0x0004); // SWP_NOMOVE | SWP_NOZORDER
+                Thread.Sleep(40);
+            }
+
+            Thread.Sleep(300);
+            Assert.IsNotNull(_mediaItemPage.WaitForElement(() => _mediaItemPage.BackButton), "App should remain responsive after rapid window resizing.");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
         private static double ParseTimestampSeconds(string? text)
         {

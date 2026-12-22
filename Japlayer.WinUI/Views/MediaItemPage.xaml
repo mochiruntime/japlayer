@@ -503,33 +503,6 @@
                                     </StackPanel>
 
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <!-- VR Player Mode Selector (visible only for VR-tagged items) -->
-                                        <DropDownButton x:Name="PlayerModeDropDownButton"
-                                                        AutomationProperties.AutomationId="PlayerModeDropDownButton"
-                                                        Visibility="{x:Bind ViewModel.VrSettings.IsVr, Mode=OneWay}"
-                                                        Content="{x:Bind ViewModel.VrSettings.PlayerModeDisplayText, Mode=OneWay}"
-                                                        Click="PlayerModeDropDownButton_Click"
-                                                        FontSize="12"
-                                                        Padding="10,4"/>
-
-                                        <!-- VR Format Selector (visible only in 3D Spherical mode) -->
-                                        <DropDownButton x:Name="VrFormatDropDownButton"
-                                                        AutomationProperties.AutomationId="VrFormatDropDownButton"
-                                                        Visibility="{x:Bind ViewModel.VrSettings.IsVrModeActive, Mode=OneWay}"
-                                                        Content="{x:Bind ViewModel.VrSettings.FormatSummaryText, Mode=OneWay}"
-                                                        Click="VrFormatDropDownButton_Click"
-                                                        FontSize="12"
-                                                        Padding="10,4"/>
-
-                                        <!-- OpenXR Headset Toggle (visible only for VR-tagged items) -->
-                                        <Button x:Name="HeadsetToggleButton"
-                                                AutomationProperties.AutomationId="HeadsetToggleButton"
-                                                Visibility="{x:Bind ViewModel.VrSettings.IsVr, Mode=OneWay}"
-                                                Content="{x:Bind ViewModel.VrSettings.HeadsetButtonText, Mode=OneWay}"
-                                                Click="HeadsetToggleButton_Click"
-                                                FontSize="12"
-                                                Padding="10,4"/>
-
                                         <Button AutomationProperties.AutomationId="SceneOpenInButton"
                                                 Content="Open in..."
                                                 Click="OpenIn_Click"
@@ -543,27 +516,12 @@
 
                                 <!-- Player Surface -->
                                 <Grid Grid.Row="1" x:Name="PlayerContainer" Background="Black">
-                                    <MediaPlayerElement x:Name="FocusMediaPlayer"
-                                                        AutomationProperties.AutomationId="Player"
-                                                        Visibility="{x:Bind ViewModel.VrSettings.IsStandard2DModeActive, Mode=OneWay}"
-                                                        AreTransportControlsEnabled="True"
-                                                        AutoPlay="True"
-                                                        HorizontalAlignment="Stretch"
-                                                        VerticalAlignment="Stretch"
-                                                        Stretch="Uniform"
-                                                        Loaded="MediaPlayerElement_Loaded"
-                                                        Unloaded="MediaPlayerElement_Unloaded">
-                                        <MediaPlayerElement.TransportControls>
-                                            <controls:CustomMediaTransportControls x:Name="TransportControls"/>
-                                        </MediaPlayerElement.TransportControls>
-                                    </MediaPlayerElement>
-
                                     <controls:VrPlayerControl x:Name="FocusVrPlayer"
-                                                              AutomationProperties.AutomationId="VrPlayer"
-                                                              Visibility="{x:Bind ViewModel.VrSettings.IsVrModeActive, Mode=OneWay}"
+                                                              AutomationProperties.AutomationId="Player"
                                                               HorizontalAlignment="Stretch"
                                                               VerticalAlignment="Stretch"
                                                               FullScreenToggleRequested="FocusVrPlayer_FullScreenToggleRequested"
+                                                              HeadsetToggleRequested="FocusVrPlayer_HeadsetToggleRequested"
                                                               Activated="FocusVrPlayer_Activated"/>
 
                                     <!-- Unloaded Placeholder with Bottom Highlight Thumbnails Strip -->

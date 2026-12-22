@@ -27,7 +27,7 @@ namespace Japlayer.Rendering
             public float ArcAngleRadians;
             public float IsFull360;
             public float ConvertSrgbToLinear;
-            public float Padding;
+            public float IsFlat2D;
             public Vector2 UvScale;
             public Vector2 UvOffset;
         }
@@ -95,7 +95,12 @@ namespace Japlayer.Rendering
         /// <summary>
         /// Caller must hold the shared GPU context lock.
         /// </summary>
-        public void AttachSwapChainPanel(SwapChainPanel panel, int pixelWidth, int pixelHeight)
+        public void AttachSwapChainPanel(
+            SwapChainPanel panel,
+            int pixelWidth,
+            int pixelHeight,
+            float compositionScaleX = 1.0f,
+            float compositionScaleY = 1.0f)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, this);
             if (_device == null)
@@ -103,14 +108,24 @@ namespace Japlayer.Rendering
                 return;
             }
 
+            var isSamePanel = ReferenceEquals(_attachedPanel, panel);
             _attachedPanel = panel;
             var safeWidth = Math.Max(1, pixelWidth);
             var safeHeight = Math.Max(1, pixelHeight);
 
             if (_swapChain != null)
             {
-                ResizeSwapChainInternal(safeWidth, safeHeight);
-                BindSwapChainToPanel(panel);
+                if (safeWidth != _swapChainWidth || safeHeight != _swapChainHeight)
+                {
+                    ResizeSwapChainInternal(safeWidth, safeHeight);
+                }
+
+                ApplyCompositionScale(compositionScaleX, compositionScaleY);
+
+                if (!isSamePanel)
+                {
+                    BindSwapChainToPanel(panel);
+                }
                 return;
             }
 
@@ -136,7 +151,28 @@ namespace Japlayer.Rendering
             _swapChainWidth = safeWidth;
             _swapChainHeight = safeHeight;
             CreateBackBufferRtv();
+            ApplyCompositionScale(compositionScaleX, compositionScaleY);
             BindSwapChainToPanel(panel);
+        }
+
+        private void ApplyCompositionScale(float compositionScaleX, float compositionScaleY)
+        {
+            if (_swapChain == null)
+            {
+                return;
+            }
+
+            var safeScaleX = compositionScaleX > 0.01f ? compositionScaleX : 1.0f;
+            var safeScaleY = compositionScaleY > 0.01f ? compositionScaleY : 1.0f;
+            using var swapChain2 = _swapChain.QueryInterfaceOrNull<IDXGISwapChain2>();
+            if (swapChain2 != null)
+            {
+                var inverseScale = new Matrix3x2(
+                    1.0f / safeScaleX, 0.0f,
+                    0.0f, 1.0f / safeScaleY,
+                    0.0f, 0.0f);
+                swapChain2.MatrixTransform = inverseScale;
+            }
         }
 
         /// <summary>
@@ -165,7 +201,10 @@ namespace Japlayer.Rendering
         public void RenderToSwapChain(
             ID3D11ShaderResourceView? frameShaderResourceView,
             VrCameraState camera,
-            VrFormatSettings formatSettings)
+            VrFormatSettings formatSettings,
+            bool isFlat2D = false,
+            int frameWidth = 0,
+            int frameHeight = 0)
         {
             if (_isDisposed || _deviceContext == null || _swapChain == null || _backBufferRtv == null)
             {
@@ -188,7 +227,10 @@ namespace Japlayer.Rendering
                 tanFovBounds,
                 frameShaderResourceView,
                 formatSettings,
-                convertSrgbToLinear: false);
+                convertSrgbToLinear: false,
+                isFlat2D: isFlat2D,
+                frameWidth: frameWidth,
+                frameHeight: frameHeight);
 
             var presentResult = _swapChain.Present(0, PresentFlags.None);
             if (presentResult.Failure &&
@@ -246,7 +288,10 @@ namespace Japlayer.Rendering
             Vector4 tanFovBounds,
             ID3D11ShaderResourceView? frameShaderResourceView,
             VrFormatSettings formatSettings,
-            bool convertSrgbToLinear)
+            bool convertSrgbToLinear,
+            bool isFlat2D = false,
+            int frameWidth = 0,
+            int frameHeight = 0)
         {
             if (_deviceContext == null ||
                 _vertexShader == null ||
@@ -270,7 +315,9 @@ namespace Japlayer.Rendering
             _deviceContext.RSSetViewport(viewport);
             _deviceContext.RSSetState(_rasterizerState);
 
-            var uvTransform = VrProjectionMath.GetUvTransform(formatSettings.StereoLayout, formatSettings.EyeSelection);
+            var uvTransform = isFlat2D
+                ? VrProjectionMath.ComputeFlatFitTransform(frameWidth, frameHeight, targetWidth, targetHeight)
+                : VrProjectionMath.GetUvTransform(formatSettings.StereoLayout, formatSettings.EyeSelection);
             var constants = new VrConstantBufferData
             {
                 ViewRotation = viewRotation,
@@ -278,7 +325,7 @@ namespace Japlayer.Rendering
                 ArcAngleRadians = VrProjectionMath.GetArcAngleRadians(formatSettings.ProjectionType),
                 IsFull360 = formatSettings.ProjectionType == VrProjectionType.Degrees360 ? 1.0f : 0.0f,
                 ConvertSrgbToLinear = convertSrgbToLinear ? 1.0f : 0.0f,
-                Padding = 0.0f,
+                IsFlat2D = isFlat2D ? 1.0f : 0.0f,
                 UvScale = uvTransform.Scale,
                 UvOffset = uvTransform.Offset
             };

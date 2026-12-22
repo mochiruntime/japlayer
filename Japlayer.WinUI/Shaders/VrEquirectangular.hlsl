@@ -5,7 +5,7 @@ cbuffer VrConstants : register(b0)
     float ArcAngleRadians;
     float IsFull360;
     float ConvertSrgbToLinear;
-    float Padding;
+    float IsFlat2D;
     float2 UvScale;
     float2 UvOffset;
 };
@@ -45,8 +45,26 @@ float3 SrgbToLinear(float3 srgb)
 
 float4 PsMain(VertexOutput input) : SV_Target
 {
-    // Interpolate asymmetric frustum tangent bounds (+X right, +Y up, +Z forward).
     float2 ndc01 = input.Ndc * 0.5 + 0.5;
+
+    if (IsFlat2D > 0.5)
+    {
+        float2 flatUv = float2(ndc01.x, 1.0 - ndc01.y);
+        float2 flatSampleUv = (flatUv - UvOffset) / UvScale;
+        if (flatSampleUv.x < 0.0 || flatSampleUv.x > 1.0 || flatSampleUv.y < 0.0 || flatSampleUv.y > 1.0)
+        {
+            return float4(0.0, 0.0, 0.0, 1.0);
+        }
+
+        float4 flatColor = VideoTexture.Sample(VideoSampler, flatSampleUv);
+        if (ConvertSrgbToLinear > 0.5)
+        {
+            flatColor.rgb = SrgbToLinear(flatColor.rgb);
+        }
+        return flatColor;
+    }
+
+    // Interpolate asymmetric frustum tangent bounds (+X right, +Y up, +Z forward).
     float3 viewRay = normalize(float3(
         lerp(TanFovBounds.x, TanFovBounds.y, ndc01.x),
         lerp(TanFovBounds.z, TanFovBounds.w, ndc01.y),

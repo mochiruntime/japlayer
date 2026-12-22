@@ -83,8 +83,32 @@ namespace Japlayer.UITests.PageObjects
         public Button? SaveHighlightButton =>
             _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("SaveHighlightButton"))?.AsButton();
 
+        public Button? SkipToPreviousHighlightButton =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("SkipToPreviousHighlightButton"))?.AsButton();
+
         public Button? SkipToNextHighlightButton =>
             _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("SkipToNextHighlightButton"))?.AsButton();
+
+        public Button? MuteButton =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrMuteButton"))?.AsButton();
+
+        public AutomationElement? VolumeSlider =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrVolumeSlider"));
+
+        public Button? HeadsetToggleButton =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("HeadsetToggleButton"))?.AsButton();
+
+        public Button? VrRecenterButton =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrRecenterButton"))?.AsButton();
+
+        public Button? VrSettingsButton =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrSettingsButton"))?.AsButton();
+
+        public ToggleButton? PlayerMode3dToggle =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrPlayerMode3dToggle"))?.AsToggleButton();
+
+        public ToggleButton? PlayerMode2dToggle =>
+            _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("VrPlayerMode2dToggle"))?.AsToggleButton();
 
         public Button? FullWindowButton =>
             _window.FindFirstDescendant(conditionFactory => conditionFactory.ByAutomationId("FullWindowButton"))?.AsButton();

@@ -39,6 +39,8 @@ namespace Japlayer.Rendering
         public long? ActiveAdapterLuid => _activeAdapterLuid;
         public MediaPlayer? MediaPlayer => _mediaPlayer;
         public bool HasFrame => _frameShaderResourceView != null;
+        public int FrameWidth => _frameWidth;
+        public int FrameHeight => _frameHeight;
 
         public void Initialize(long? adapterLuid = null, object? sharedGpuLock = null)
         {

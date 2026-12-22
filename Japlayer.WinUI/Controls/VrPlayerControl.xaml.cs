@@ -26,21 +26,47 @@ namespace Japlayer.Controls
         private const double FastSeekIntervalSeconds = 60.0;
         private const double DragDegreesPerPixel = 0.22;
         private const double ZoomDegreesPerWheelDelta = 0.04;
+        private const long AutoHideDelayMilliseconds = 2500;
+        private static readonly TimeSpan ControlsFadeInDuration = TimeSpan.FromMilliseconds(150);
+        private static readonly TimeSpan ControlsFadeOutDuration = TimeSpan.FromMilliseconds(300);
+        private static readonly SolidColorBrush HeadsetInactiveBrush = new(Microsoft.UI.Colors.White);
+        private static readonly SolidColorBrush HeadsetActiveBrush = new(Microsoft.UI.ColorHelper.FromArgb(255, 96, 205, 255));
+
+        public static readonly DependencyProperty IsFlat2DProperty =
+            DependencyProperty.Register(
+                nameof(IsFlat2D),
+                typeof(bool),
+                typeof(VrPlayerControl),
+                new PropertyMetadata(false, OnIsFlat2DChanged));
 
         private readonly VrPlaybackSession _session = new();
         private readonly DispatcherTimer _positionTimer;
+        private readonly DispatcherTimer _autoHideTimer;
+        private readonly DispatcherTimer _resizeDebounceTimer;
         private readonly ILogger<VrPlayerControl>? _logger;
 
         private VrCameraState _camera = VrCameraState.Default;
         private VrFormatSettings _formatSettings = VrFormatSettings.Default;
         private MediaSceneViewModel? _subscribedSceneViewModel;
+        private VrPlaybackSettingsViewModel? _vrSettings;
         private bool _isDragging;
         private Point _lastDragPoint;
         private bool _isUserScrubbing;
         private bool _isUpdatingSlider;
+        private bool _isUpdatingVolume;
+        private bool _isPointerOverControls;
+        private bool _isVrSettingsFlyoutOpen;
+        private bool _areControlsVisible = true;
+        private bool _highlightsDirtyWhileHidden;
+        private long _lastPointerActivityTicks = Environment.TickCount64;
         private double _lastPanelWidth;
         private double _lastPanelHeight;
+        private int _pendingPixelWidth;
+        private int _pendingPixelHeight;
+        private double _lastHighlightsCanvasWidth;
+        private double _lastHighlightsCanvasHeight;
         private bool _isInitialized;
+        private volatile bool _isFlat2D;
         private volatile bool _isPanelLoaded;
         private volatile bool _isDisposed;
         private string? _pendingSourcePath;
@@ -59,6 +85,18 @@ namespace Japlayer.Controls
             };
             _positionTimer.Tick += PositionTimer_Tick;
 
+            _autoHideTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(500)
+            };
+            _autoHideTimer.Tick += AutoHideTimer_Tick;
+
+            _resizeDebounceTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(50)
+            };
+            _resizeDebounceTimer.Tick += ResizeDebounceTimer_Tick;
+
             _session.FrameBridge.FrameUpdated += FrameBridge_FrameUpdated;
             _session.Renderer.DeviceLost += Renderer_DeviceLost;
 
@@ -69,12 +107,57 @@ namespace Japlayer.Controls
 
         public event EventHandler? FullScreenToggleRequested;
         public event EventHandler? Activated;
+        public event EventHandler? HeadsetToggleRequested;
 
         public VrPlaybackSession Session => _session;
         public MediaPlayer? MediaPlayer => _session.MediaPlayer;
         public FrameworkElement HostElement => this;
         public double NormalSeekResolution => SlowSeekIntervalSeconds;
         public double ModifierSeekResolution => FastSeekIntervalSeconds;
+
+        public bool IsFlat2D
+        {
+            get => (bool)GetValue(IsFlat2DProperty);
+            set => SetValue(IsFlat2DProperty, value);
+        }
+
+        public VrPlaybackSettingsViewModel? VrSettings
+        {
+            get => _vrSettings;
+            set
+            {
+                if (ReferenceEquals(_vrSettings, value))
+                {
+                    return;
+                }
+
+                if (_vrSettings != null)
+                {
+                    _vrSettings.PropertyChanged -= VrSettings_PropertyChanged;
+                }
+
+                _vrSettings = value;
+
+                if (_vrSettings != null)
+                {
+                    _vrSettings.PropertyChanged += VrSettings_PropertyChanged;
+                }
+
+                SyncFromVrSettings();
+            }
+        }
+
+        private static void OnIsFlat2DChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
+        {
+            if (dependencyObject is not VrPlayerControl control || args.NewValue is not bool isFlat2D)
+            {
+                return;
+            }
+
+            control._isFlat2D = isFlat2D;
+            control.UpdateRecenterButtonVisibility();
+            control.RenderCurrentFrame();
+        }
 
         public VrFormatSettings FormatSettings
         {
@@ -151,7 +234,7 @@ namespace Japlayer.Controls
             _logger?.LogInformation("VrPlayerControl loaded (headsetActive={HeadsetActive}, initialized={Initialized}, visibility={Visibility}, hasPendingSource={HasPendingSource})", _session.IsHeadsetRenderingActive, _isInitialized, Visibility, !string.IsNullOrWhiteSpace(_pendingSourcePath));
             _isPanelLoaded = true;
 
-            if (_isInitialized || _session.IsInitialized || Visibility == Visibility.Visible || !string.IsNullOrWhiteSpace(_pendingSourcePath))
+            if (_isInitialized || _session.IsInitialized || !string.IsNullOrWhiteSpace(_pendingSourcePath))
             {
                 EnsureInitialized();
                 AttachSwapChainIfReady();
@@ -167,8 +250,11 @@ namespace Japlayer.Controls
                 }
             }
 
+            SyncFromVrSettings();
+            UpdateRecenterButtonVisibility();
             UpdateHighlightControlsVisibility();
             RedrawHighlights();
+            ShowControlsAndResetHideTimer();
         }
 
         protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
@@ -179,6 +265,8 @@ namespace Japlayer.Controls
             _logger?.LogInformation("VrPlayerControl unloaded (headsetActive={HeadsetActive})", _session.IsHeadsetRenderingActive);
             _isPanelLoaded = false;
             _positionTimer.Stop();
+            _autoHideTimer.Stop();
+            _resizeDebounceTimer.Stop();
         }
 
         private void EnsureInitialized()
@@ -198,6 +286,9 @@ namespace Japlayer.Controls
                     player.MediaOpened += MediaPlayer_MediaOpened;
                     player.MediaFailed += MediaPlayer_MediaFailed;
                     player.PlaybackSession.PlaybackStateChanged += PlaybackSession_PlaybackStateChanged;
+                    player.VolumeChanged += MediaPlayer_VolumeChanged;
+                    player.IsMutedChanged += MediaPlayer_IsMutedChanged;
+                    UpdateVolumeUi(player.Volume, player.IsMuted);
                 }
 
                 _isInitialized = true;
@@ -216,12 +307,13 @@ namespace Japlayer.Controls
                 return;
             }
 
-            var scale = LayoutHelper.GetRasterizationScale(RenderPanel);
-            var pixelWidth = Math.Max(1, (int)Math.Floor(RenderPanel.ActualWidth * scale));
-            var pixelHeight = Math.Max(1, (int)Math.Floor(RenderPanel.ActualHeight * scale));
+            var scaleX = RenderPanel.CompositionScaleX > 0.01f ? RenderPanel.CompositionScaleX : 1.0f;
+            var scaleY = RenderPanel.CompositionScaleY > 0.01f ? RenderPanel.CompositionScaleY : 1.0f;
+            var pixelWidth = Math.Max(1, (int)Math.Floor(RenderPanel.ActualWidth * scaleX));
+            var pixelHeight = Math.Max(1, (int)Math.Floor(RenderPanel.ActualHeight * scaleY));
             lock (_session.GpuLock)
             {
-                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
+                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight, scaleX, scaleY);
             }
             RenderCurrentFrame();
         }
@@ -291,13 +383,45 @@ namespace Japlayer.Controls
                 return;
             }
 
-            var scale = LayoutHelper.GetRasterizationScale(RenderPanel);
-            var pixelWidth = Math.Max(1, (int)Math.Floor(e.NewSize.Width * scale));
-            var pixelHeight = Math.Max(1, (int)Math.Floor(e.NewSize.Height * scale));
+            var scaleX = RenderPanel.CompositionScaleX > 0.01f ? RenderPanel.CompositionScaleX : 1.0f;
+            var scaleY = RenderPanel.CompositionScaleY > 0.01f ? RenderPanel.CompositionScaleY : 1.0f;
+            _pendingPixelWidth = Math.Max(1, (int)Math.Floor(e.NewSize.Width * scaleX));
+            _pendingPixelHeight = Math.Max(1, (int)Math.Floor(e.NewSize.Height * scaleY));
+
+            // Coalesce swapchain resizes outside the synchronous XAML SizeChanged pass.
+            _resizeDebounceTimer.Stop();
+            _resizeDebounceTimer.Start();
+        }
+
+        private void RenderPanel_CompositionScaleChanged(SwapChainPanel sender, object args)
+        {
+            if (!_isInitialized || _isDisposed || RenderPanel.ActualWidth <= 0 || RenderPanel.ActualHeight <= 0)
+            {
+                return;
+            }
+
+            var scaleX = RenderPanel.CompositionScaleX > 0.01f ? RenderPanel.CompositionScaleX : 1.0f;
+            var scaleY = RenderPanel.CompositionScaleY > 0.01f ? RenderPanel.CompositionScaleY : 1.0f;
+            _pendingPixelWidth = Math.Max(1, (int)Math.Floor(RenderPanel.ActualWidth * scaleX));
+            _pendingPixelHeight = Math.Max(1, (int)Math.Floor(RenderPanel.ActualHeight * scaleY));
+
+            _resizeDebounceTimer.Stop();
+            _resizeDebounceTimer.Start();
+        }
+
+        private void ResizeDebounceTimer_Tick(object? sender, object e)
+        {
+            _resizeDebounceTimer.Stop();
+            if (!_isInitialized || _isDisposed || !_isPanelLoaded || _pendingPixelWidth <= 0 || _pendingPixelHeight <= 0)
+            {
+                return;
+            }
+
+            var scaleX = RenderPanel.CompositionScaleX > 0.01f ? RenderPanel.CompositionScaleX : 1.0f;
+            var scaleY = RenderPanel.CompositionScaleY > 0.01f ? RenderPanel.CompositionScaleY : 1.0f;
             lock (_session.GpuLock)
             {
-                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight);
-                _session.Renderer.Resize(pixelWidth, pixelHeight);
+                _session.Renderer.AttachSwapChainPanel(RenderPanel, _pendingPixelWidth, _pendingPixelHeight, scaleX, scaleY);
             }
             RenderCurrentFrame();
         }
@@ -342,7 +466,13 @@ namespace Japlayer.Controls
                     return;
                 }
 
-                _session.Renderer.RenderToSwapChain(frameSrv, _camera, _formatSettings);
+                _session.Renderer.RenderToSwapChain(
+                    frameSrv,
+                    _camera,
+                    _formatSettings,
+                    isFlat2D: _isFlat2D,
+                    frameWidth: _session.FrameBridge.FrameWidth,
+                    frameHeight: _session.FrameBridge.FrameHeight);
             });
         }
 
@@ -385,10 +515,39 @@ namespace Japlayer.Controls
         {
             DispatcherQueue?.TryEnqueue(() =>
             {
-                PlayPauseIcon.Symbol = sender.PlaybackState == MediaPlaybackState.Playing
-                    ? Symbol.Pause
-                    : Symbol.Play;
+                var isPlaying = sender.PlaybackState == MediaPlaybackState.Playing;
+                PlayPauseIcon.Symbol = isPlaying ? Symbol.Pause : Symbol.Play;
+
+                if (isPlaying)
+                {
+                    NotifyPointerActivity();
+                }
+                else
+                {
+                    ShowControlsAndResetHideTimer();
+                }
             });
+        }
+
+        private void MediaPlayer_VolumeChanged(MediaPlayer sender, object args) =>
+            DispatcherQueue?.TryEnqueue(() => UpdateVolumeUi(sender.Volume, sender.IsMuted));
+
+        private void MediaPlayer_IsMutedChanged(MediaPlayer sender, object args) =>
+            DispatcherQueue?.TryEnqueue(() => UpdateVolumeUi(sender.Volume, sender.IsMuted));
+
+        private void UpdateVolumeUi(double volume, bool isMuted)
+        {
+            _isUpdatingVolume = true;
+            try
+            {
+                var sliderValue = Math.Clamp(Math.Round(volume * 100.0), 0.0, 100.0);
+                VolumeSlider.Value = isMuted ? 0.0 : sliderValue;
+                VolumeIcon.Symbol = isMuted || volume <= 0.001 ? Symbol.Mute : Symbol.Volume;
+            }
+            finally
+            {
+                _isUpdatingVolume = false;
+            }
         }
 
         private void PositionTimer_Tick(object? sender, object e)
@@ -424,12 +583,23 @@ namespace Japlayer.Controls
             }
         }
 
+        private void RootGrid_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+            NotifyPointerActivity();
+
+        private void RootGrid_PointerExited(object sender, PointerRoutedEventArgs e)
+        {
+            _isPointerOverControls = false;
+            _lastPointerActivityTicks = Environment.TickCount64 - AutoHideDelayMilliseconds;
+            EvaluateAutoHide();
+        }
+
         private void RootGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
             Activated?.Invoke(this, EventArgs.Empty);
             Focus(FocusState.Programmatic);
+            NotifyPointerActivity();
 
-            if (IsDescendantOf(e.OriginalSource as DependencyObject, ControlsOverlay))
+            if (_isFlat2D || IsDescendantOf(e.OriginalSource as DependencyObject, ControlsOverlay))
             {
                 return;
             }
@@ -446,7 +616,9 @@ namespace Japlayer.Controls
 
         private void RootGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
         {
-            if (!_isDragging)
+            NotifyPointerActivity();
+
+            if (!_isDragging || _isFlat2D)
             {
                 return;
             }
@@ -477,6 +649,12 @@ namespace Japlayer.Controls
 
         private void RootGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
         {
+            if (_isFlat2D)
+            {
+                // Allow the parent ScrollViewer to handle wheel scrolling in 2D mode.
+                return;
+            }
+
             var delta = e.GetCurrentPoint(RootGrid).Properties.MouseWheelDelta;
             var updated = new VrCameraState(
                 _camera.YawDegrees,
@@ -490,14 +668,115 @@ namespace Japlayer.Controls
 
         private void RootGrid_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
         {
-            if (!IsDescendantOf(e.OriginalSource as DependencyObject, ControlsOverlay))
+            if (!_isFlat2D && !IsDescendantOf(e.OriginalSource as DependencyObject, ControlsOverlay))
             {
                 Recenter();
                 e.Handled = true;
             }
         }
 
-        private void ControlsOverlay_PointerPressed(object sender, PointerRoutedEventArgs e) => Activated?.Invoke(this, EventArgs.Empty);
+        private void ControlsOverlay_PointerEntered(object sender, PointerRoutedEventArgs e)
+        {
+            _isPointerOverControls = true;
+            ShowControlsAndResetHideTimer();
+        }
+
+        private void ControlsOverlay_PointerExited(object sender, PointerRoutedEventArgs e)
+        {
+            _isPointerOverControls = false;
+            NotifyPointerActivity();
+        }
+
+        private void ControlsOverlay_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            Activated?.Invoke(this, EventArgs.Empty);
+            NotifyPointerActivity();
+        }
+
+        private void NotifyPointerActivity()
+        {
+            _lastPointerActivityTicks = Environment.TickCount64;
+            if (!_areControlsVisible)
+            {
+                SetControlsVisible(true);
+            }
+
+            if (_isPanelLoaded && !_autoHideTimer.IsEnabled)
+            {
+                _autoHideTimer.Start();
+            }
+        }
+
+        private void ShowControlsAndResetHideTimer()
+        {
+            _lastPointerActivityTicks = Environment.TickCount64;
+            SetControlsVisible(true);
+            if (_isPanelLoaded && !_autoHideTimer.IsEnabled)
+            {
+                _autoHideTimer.Start();
+            }
+        }
+
+        private void AutoHideTimer_Tick(object? sender, object e) => EvaluateAutoHide();
+
+        private void EvaluateAutoHide()
+        {
+            if (!_isPanelLoaded || _isPointerOverControls || _isUserScrubbing || _isVrSettingsFlyoutOpen)
+            {
+                return;
+            }
+
+            var isPlaying = false;
+            try
+            {
+                isPlaying = _session.MediaPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+            }
+            catch
+            {
+            }
+
+            if (!isPlaying)
+            {
+                SetControlsVisible(true);
+                _autoHideTimer.Stop();
+                return;
+            }
+
+            if (Environment.TickCount64 - _lastPointerActivityTicks >= AutoHideDelayMilliseconds)
+            {
+                SetControlsVisible(false);
+                _autoHideTimer.Stop();
+            }
+        }
+
+        private void SetControlsVisible(bool visible)
+        {
+            if (_areControlsVisible == visible)
+            {
+                return;
+            }
+
+            _areControlsVisible = visible;
+            if (visible && _highlightsDirtyWhileHidden)
+            {
+                _highlightsDirtyWhileHidden = false;
+                RedrawHighlights();
+            }
+
+            if (ControlsOverlay.OpacityTransition != null)
+            {
+                ControlsOverlay.OpacityTransition.Duration = visible ? ControlsFadeInDuration : ControlsFadeOutDuration;
+            }
+            else
+            {
+                ControlsOverlay.OpacityTransition = new ScalarTransition
+                {
+                    Duration = visible ? ControlsFadeInDuration : ControlsFadeOutDuration
+                };
+            }
+            ControlsOverlay.Opacity = visible ? 1.0 : 0.0;
+            ControlsOverlay.IsHitTestVisible = visible;
+        }
 
         private void ProgressSlider_PointerPressed(object sender, PointerRoutedEventArgs e) => _isUserScrubbing = true;
 
@@ -547,12 +826,171 @@ namespace Japlayer.Controls
             }
         }
 
+        private void MuteButton_Click(object sender, RoutedEventArgs e)
+        {
+            var player = _session.MediaPlayer;
+            if (player == null)
+            {
+                return;
+            }
+
+            player.IsMuted = !player.IsMuted;
+            UpdateVolumeUi(player.Volume, player.IsMuted);
+        }
+
+        private void VolumeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+        {
+            if (_isUpdatingVolume)
+            {
+                return;
+            }
+
+            var player = _session.MediaPlayer;
+            if (player == null)
+            {
+                return;
+            }
+
+            var newVolume = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+            player.Volume = newVolume;
+            if (newVolume > 0.0 && player.IsMuted)
+            {
+                player.IsMuted = false;
+            }
+            UpdateVolumeUi(newVolume, newVolume <= 0.001 || player.IsMuted);
+        }
+
         private void SlowSeekBackwardButton_Click(object sender, RoutedEventArgs e) => SeekBy(-SlowSeekIntervalSeconds);
         private void SlowSeekForwardButton_Click(object sender, RoutedEventArgs e) => SeekBy(SlowSeekIntervalSeconds);
         private void FastSeekBackwardButton_Click(object sender, RoutedEventArgs e) => SeekBy(-FastSeekIntervalSeconds);
         private void FastSeekForwardButton_Click(object sender, RoutedEventArgs e) => SeekBy(FastSeekIntervalSeconds);
         private void RecenterButton_Click(object sender, RoutedEventArgs e) => Recenter();
         private void FullWindowButton_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
+        private void HeadsetToggleButton_Click(object sender, RoutedEventArgs e) => HeadsetToggleRequested?.Invoke(this, EventArgs.Empty);
+
+        private void VrSettingsFlyout_Opened(object sender, object e)
+        {
+            _isVrSettingsFlyoutOpen = true;
+            UpdateVrSettingsUi();
+            ShowControlsAndResetHideTimer();
+        }
+
+        private void VrSettingsFlyout_Closed(object sender, object e)
+        {
+            _isVrSettingsFlyoutOpen = false;
+            NotifyPointerActivity();
+        }
+
+        private void PlayerMode3dToggle_Click(object sender, RoutedEventArgs e)
+        {
+            _vrSettings?.SelectedPlayerMode = VideoPlayerMode.VrSpherical;
+            UpdateVrSettingsUi();
+        }
+
+        private void PlayerMode2dToggle_Click(object sender, RoutedEventArgs e)
+        {
+            _vrSettings?.SelectedPlayerMode = VideoPlayerMode.Standard2D;
+            UpdateVrSettingsUi();
+        }
+
+        private void Projection180Toggle_Click(object sender, RoutedEventArgs e) => SetProjection(VrProjectionType.Degrees180);
+        private void Projection270Toggle_Click(object sender, RoutedEventArgs e) => SetProjection(VrProjectionType.Degrees270);
+        private void Projection360Toggle_Click(object sender, RoutedEventArgs e) => SetProjection(VrProjectionType.Degrees360);
+        private void LayoutSbsToggle_Click(object sender, RoutedEventArgs e) => SetLayout(VrStereoLayout.SideBySide);
+        private void LayoutTbToggle_Click(object sender, RoutedEventArgs e) => SetLayout(VrStereoLayout.TopBottom);
+        private void LayoutMonoToggle_Click(object sender, RoutedEventArgs e) => SetLayout(VrStereoLayout.Mono);
+        private void EyeLeftToggle_Click(object sender, RoutedEventArgs e) => SetEye(VrEyeSelection.Left);
+        private void EyeRightToggle_Click(object sender, RoutedEventArgs e) => SetEye(VrEyeSelection.Right);
+
+        private void SetProjection(VrProjectionType projectionType)
+        {
+            _vrSettings?.ProjectionType = projectionType;
+            UpdateVrSettingsUi();
+        }
+
+        private void SetLayout(VrStereoLayout stereoLayout)
+        {
+            _vrSettings?.StereoLayout = stereoLayout;
+            UpdateVrSettingsUi();
+        }
+
+        private void SetEye(VrEyeSelection eyeSelection)
+        {
+            _vrSettings?.EyeSelection = eyeSelection;
+            UpdateVrSettingsUi();
+        }
+
+        private void VrSettings_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(VrPlaybackSettingsViewModel.CurrentFormatSettings)
+                or nameof(VrPlaybackSettingsViewModel.IsVr)
+                or nameof(VrPlaybackSettingsViewModel.IsVrModeActive)
+                or nameof(VrPlaybackSettingsViewModel.SelectedPlayerMode)
+                or nameof(VrPlaybackSettingsViewModel.IsHeadsetActive)
+                or nameof(VrPlaybackSettingsViewModel.FormatSummaryText))
+            {
+                SyncFromVrSettings();
+            }
+        }
+
+        private void SyncFromVrSettings()
+        {
+            if (_vrSettings == null)
+            {
+                HeadsetToggleButton.Visibility = Visibility.Collapsed;
+                VrSettingsButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            FormatSettings = _vrSettings.CurrentFormatSettings;
+            IsFlat2D = !_vrSettings.IsVrModeActive;
+
+            var vrVisibility = _vrSettings.IsVr ? Visibility.Visible : Visibility.Collapsed;
+            HeadsetToggleButton.Visibility = vrVisibility;
+            VrSettingsButton.Visibility = vrVisibility;
+
+            HeadsetIcon.Fill = _vrSettings.IsHeadsetActive ? HeadsetActiveBrush : HeadsetInactiveBrush;
+            ToolTipService.SetToolTip(
+                HeadsetToggleButton,
+                _vrSettings.IsHeadsetActive ? "Exit VR headset" : "View in VR headset");
+
+            UpdateVrSettingsUi();
+        }
+
+        private void UpdateRecenterButtonVisibility() =>
+            RecenterButton.Visibility = _isFlat2D ? Visibility.Collapsed : Visibility.Visible;
+
+        private void UpdateVrSettingsUi()
+        {
+            if (_vrSettings == null)
+            {
+                return;
+            }
+
+            var is3dActive = _vrSettings.SelectedPlayerMode == VideoPlayerMode.VrSpherical;
+            PlayerMode3dToggle.IsChecked = is3dActive;
+            PlayerMode2dToggle.IsChecked = !is3dActive;
+
+            Projection180Toggle.IsChecked = _vrSettings.ProjectionType == VrProjectionType.Degrees180;
+            Projection270Toggle.IsChecked = _vrSettings.ProjectionType == VrProjectionType.Degrees270;
+            Projection360Toggle.IsChecked = _vrSettings.ProjectionType == VrProjectionType.Degrees360;
+
+            LayoutSbsToggle.IsChecked = _vrSettings.StereoLayout == VrStereoLayout.SideBySide;
+            LayoutTbToggle.IsChecked = _vrSettings.StereoLayout == VrStereoLayout.TopBottom;
+            LayoutMonoToggle.IsChecked = _vrSettings.StereoLayout == VrStereoLayout.Mono;
+
+            EyeLeftToggle.IsChecked = _vrSettings.EyeSelection == VrEyeSelection.Left;
+            EyeRightToggle.IsChecked = _vrSettings.EyeSelection == VrEyeSelection.Right;
+
+            VrFormatOptionsPanel.IsHitTestVisible = is3dActive;
+            VrFormatOptionsPanel.Opacity = is3dActive ? 1.0 : 0.4;
+
+            var isEyeEnabled = is3dActive && _vrSettings.StereoLayout != VrStereoLayout.Mono;
+            VrEyeOptionsRow.IsHitTestVisible = isEyeEnabled;
+            VrEyeOptionsRow.Opacity = isEyeEnabled ? 1.0 : 0.4;
+
+            VrFlyoutSummaryText.Text = is3dActive ? _vrSettings.FormatSummaryText : "2D Flat";
+        }
 
         private async void SaveHighlightButton_Click(object sender, RoutedEventArgs e)
         {
@@ -564,6 +1002,23 @@ namespace Japlayer.Controls
 
             var currentSeconds = (int)Math.Round(player.PlaybackSession.Position.TotalSeconds);
             await sceneViewModel.AddHighlightAsync(currentSeconds);
+        }
+
+        private void SkipToPreviousHighlightButton_Click(object sender, RoutedEventArgs e)
+        {
+            var player = _session.MediaPlayer;
+            if (player == null || DataContext is not MediaSceneViewModel sceneViewModel || !sceneViewModel.Highlights.Any())
+            {
+                return;
+            }
+
+            var previousHighlight = MediaPlaybackHelper.GetPreviousHighlightTime(
+                player.PlaybackSession.Position.TotalSeconds,
+                sceneViewModel.Highlights);
+            if (previousHighlight.HasValue)
+            {
+                SeekTo(TimeSpan.FromSeconds(previousHighlight.Value));
+            }
         }
 
         private void SkipToNextHighlightButton_Click(object sender, RoutedEventArgs e)
@@ -641,12 +1096,30 @@ namespace Japlayer.Controls
 
         private void UpdateHighlightControlsVisibility()
         {
-            SkipToNextHighlightButton.Visibility = DataContext is MediaSceneViewModel sceneViewModel && sceneViewModel.HasHighlights
+            var visibility = DataContext is MediaSceneViewModel sceneViewModel && sceneViewModel.HasHighlights
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+            SkipToPreviousHighlightButton.Visibility = visibility;
+            SkipToNextHighlightButton.Visibility = visibility;
         }
 
-        private void HighlightsCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => RedrawHighlights();
+        private void HighlightsCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            var widthChanged = LayoutHelper.HasSignificantChange(ref _lastHighlightsCanvasWidth, Math.Floor(e.NewSize.Width), threshold: 1.0);
+            var heightChanged = LayoutHelper.HasSignificantChange(ref _lastHighlightsCanvasHeight, Math.Floor(e.NewSize.Height), threshold: 1.0);
+            if (!widthChanged && !heightChanged)
+            {
+                return;
+            }
+
+            if (!_areControlsVisible)
+            {
+                _highlightsDirtyWhileHidden = true;
+                return;
+            }
+
+            RedrawHighlights();
+        }
 
         private void RedrawHighlights()
         {
@@ -809,10 +1282,21 @@ namespace Japlayer.Controls
             Unloaded -= VrPlayerControl_Unloaded;
             DataContextChanged -= VrPlayerControl_DataContextChanged;
             RenderPanel.SizeChanged -= RenderPanel_SizeChanged;
+            RenderPanel.CompositionScaleChanged -= RenderPanel_CompositionScaleChanged;
             HighlightsCanvas.SizeChanged -= HighlightsCanvas_SizeChanged;
 
             _positionTimer.Stop();
             _positionTimer.Tick -= PositionTimer_Tick;
+            _autoHideTimer.Stop();
+            _autoHideTimer.Tick -= AutoHideTimer_Tick;
+            _resizeDebounceTimer.Stop();
+            _resizeDebounceTimer.Tick -= ResizeDebounceTimer_Tick;
+
+            if (_vrSettings != null)
+            {
+                _vrSettings.PropertyChanged -= VrSettings_PropertyChanged;
+                _vrSettings = null;
+            }
 
             if (_subscribedSceneViewModel != null)
             {
@@ -826,6 +1310,8 @@ namespace Japlayer.Controls
                 player.MediaOpened -= MediaPlayer_MediaOpened;
                 player.MediaFailed -= MediaPlayer_MediaFailed;
                 player.PlaybackSession.PlaybackStateChanged -= PlaybackSession_PlaybackStateChanged;
+                player.VolumeChanged -= MediaPlayer_VolumeChanged;
+                player.IsMutedChanged -= MediaPlayer_IsMutedChanged;
             }
 
             _session.FrameBridge.FrameUpdated -= FrameBridge_FrameUpdated;

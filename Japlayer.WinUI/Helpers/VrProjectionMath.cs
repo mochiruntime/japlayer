@@ -41,6 +41,40 @@ namespace Japlayer.Helpers
         public static float GetArcAngleRadians(VrProjectionType projectionType) =>
             (float)(GetArcAngleDegrees(projectionType) * Math.PI / 180.0);
 
+        public static VrUvTransform ComputeFlatFitTransform(
+            double videoWidth,
+            double videoHeight,
+            double viewportWidth,
+            double viewportHeight)
+        {
+            if (videoWidth <= 0 || videoHeight <= 0 || viewportWidth <= 0 || viewportHeight <= 0)
+            {
+                return new VrUvTransform(Vector2.One, Vector2.Zero);
+            }
+
+            var videoAspect = videoWidth / videoHeight;
+            var viewportAspect = viewportWidth / viewportHeight;
+            if (Math.Abs(videoAspect - viewportAspect) < 1e-4)
+            {
+                return new VrUvTransform(Vector2.One, Vector2.Zero);
+            }
+
+            if (videoAspect > viewportAspect)
+            {
+                // Video is wider than viewport: letterbox top and bottom.
+                var scaleY = (float)(viewportAspect / videoAspect);
+                return new VrUvTransform(
+                    new Vector2(1.0f, scaleY),
+                    new Vector2(0.0f, (1.0f - scaleY) * 0.5f));
+            }
+
+            // Video is taller than viewport: pillarbox left and right.
+            var scaleX = (float)(videoAspect / viewportAspect);
+            return new VrUvTransform(
+                new Vector2(scaleX, 1.0f),
+                new Vector2((1.0f - scaleX) * 0.5f, 0.0f));
+        }
+
         public static VrUvTransform GetUvTransform(VrStereoLayout stereoLayout, VrEyeSelection eyeSelection)
         {
             return stereoLayout switch
