@@ -6,6 +6,7 @@ using Japlayer.Controls;
 using Japlayer.Data.Models;
 using Japlayer.Helpers;
 using Japlayer.ViewModels;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -39,14 +40,18 @@ namespace Japlayer.Views
         private readonly PointerEventHandler _highlightsWheelHandler;
         private readonly PointerEventHandler _rootGridPointerPressedHandler;
         private readonly PointerEventHandler _tagBoxPointerPressedHandler;
+        private readonly PointerEventHandler _mediaPlayerPointerPressedHandler;
+        private readonly ILogger<MediaItemPage>? _logger;
 
         public MediaItemPage()
         {
+            _logger = App.GetService<ILogger<MediaItemPage>>();
             this.InitializeComponent();
             _galleryWheelHandler = new PointerEventHandler(GalleryScrollViewer_PointerWheelChanged);
             _highlightsWheelHandler = new PointerEventHandler(HighlightsScrollViewer_PointerWheelChanged);
             _rootGridPointerPressedHandler = new PointerEventHandler(RootGrid_PointerPressed);
             _tagBoxPointerPressedHandler = new PointerEventHandler(TagAutoSuggestBox_PointerPressed);
+            _mediaPlayerPointerPressedHandler = new PointerEventHandler(MediaPlayerElement_PointerPressed);
             GalleryWheelTarget.AddHandler(UIElement.PointerWheelChangedEvent, _galleryWheelHandler, true);
             RootGrid.AddHandler(UIElement.PointerPressedEvent, _rootGridPointerPressedHandler, true);
             TagAutoSuggestBox.AddHandler(UIElement.PointerPressedEvent, _tagBoxPointerPressedHandler, true);
@@ -59,6 +64,7 @@ namespace Japlayer.Views
 
             if (eventArgs.Parameter is LibraryItemViewModel libraryItem)
             {
+                _logger?.LogInformation("MediaItemPage navigated to (mediaId={MediaId}, mode={NavigationMode})", libraryItem.Id, eventArgs.NavigationMode);
                 ViewModel = Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<MediaItemViewModel>(App.Current.Services, libraryItem.LibraryItem);
                 ViewModel.LibraryItemViewModel = libraryItem;
                 await ViewModel.LoadDetailsAsync();
@@ -68,7 +74,7 @@ namespace Japlayer.Views
                 SubscribeFocusScene(ViewModel.SelectedScene);
 
                 _openXrCoordinator = new Services.OpenXrPlaybackCoordinator(
-                    App.GetService<Microsoft.Extensions.Logging.ILogger<Services.OpenXrPlaybackCoordinator>>());
+                    App.GetService<ILogger<Services.OpenXrPlaybackCoordinator>>());
                 _openXrCoordinator.HeadsetStateChanged += OpenXrCoordinator_HeadsetStateChanged;
 
                 Bindings.Update();
@@ -83,6 +89,7 @@ namespace Japlayer.Views
         protected override void OnNavigatedFrom(NavigationEventArgs eventArgs)
         {
             base.OnNavigatedFrom(eventArgs);
+            _logger?.LogInformation("MediaItemPage navigated from (mediaId={MediaId}, mode={NavigationMode})", ViewModel?.Id, eventArgs.NavigationMode);
             DisposeOpenXrCoordinator();
             UnsubscribeViewModel();
             FocusVrPlayer.Dispose();
@@ -681,7 +688,8 @@ namespace Japlayer.Views
                 }
 
                 mediaPlayerElement.Focus(FocusState.Programmatic);
-                mediaPlayerElement.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(MediaPlayerElement_PointerPressed), true);
+                mediaPlayerElement.RemoveHandler(UIElement.PointerPressedEvent, _mediaPlayerPointerPressedHandler);
+                mediaPlayerElement.AddHandler(UIElement.PointerPressedEvent, _mediaPlayerPointerPressedHandler, true);
             }
         }
 
@@ -689,29 +697,60 @@ namespace Japlayer.Views
         {
             if (sender is MediaPlayerElement mediaPlayerElement)
             {
-                try
-                {
-                    var player = mediaPlayerElement.MediaPlayer;
-                    if (player != null)
-                    {
-                        player.MediaOpened -= MediaPlayer_MediaOpened;
-                    }
-                }
-                catch
-                {
-                }
-
-                mediaPlayerElement.RemoveHandler(UIElement.PointerPressedEvent, new PointerEventHandler(MediaPlayerElement_PointerPressed));
+                mediaPlayerElement.RemoveHandler(UIElement.PointerPressedEvent, _mediaPlayerPointerPressedHandler);
 
                 if (_activePlayer == mediaPlayerElement)
                 {
                     _activePlayer = null;
                 }
 
-                // IMPORTANT: Setting Source to null is enough to release the file handle.
-                // Do NOT call mediaPlayerElement.MediaPlayer.Dispose() as it can cause COMException
-                // if the framework tries to access the player during/after unload.
-                mediaPlayerElement.Source = null;
+                DetachAndDisposeMediaPlayer(mediaPlayerElement);
+            }
+        }
+
+        private void DetachAndDisposeMediaPlayer(MediaPlayerElement mediaPlayerElement)
+        {
+            MediaPlayer? player = null;
+            try
+            {
+                player = mediaPlayerElement.MediaPlayer;
+                if (player != null)
+                {
+                    player.MediaOpened -= MediaPlayer_MediaOpened;
+                    player.Pause();
+                }
+            }
+            catch
+            {
+            }
+
+            // Detach the MediaPlayer before UIAffinityReleaseQueue::DoCleanup runs inside NWDrawTree.
+            // Otherwise ~MediaPlayerElement() synchronously calls MediaPlayer.Close(), which enters
+            // combase's modal PeekMessageW loop and trips XAML's reentrancy guard (0x8000ffff).
+            mediaPlayerElement.Source = null;
+            mediaPlayerElement.SetMediaPlayer(null);
+
+            if (player == null)
+            {
+                return;
+            }
+
+            if (DispatcherQueue == null || !DispatcherQueue.TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => DisposePlayerSafely(player)))
+            {
+                DisposePlayerSafely(player);
+            }
+        }
+
+        private static void DisposePlayerSafely(MediaPlayer player)
+        {
+            try
+            {
+                player.Dispose();
+            }
+            catch
+            {
             }
         }
 
@@ -805,6 +844,7 @@ namespace Japlayer.Views
 
         private void MediaItemPage_Unloaded(object sender, RoutedEventArgs eventArgs)
         {
+            _logger?.LogInformation("MediaItemPage unloaded (mediaId={MediaId})", ViewModel?.Id);
             GalleryWheelTarget.RemoveHandler(UIElement.PointerWheelChangedEvent, _galleryWheelHandler);
             RootGrid.RemoveHandler(UIElement.PointerPressedEvent, _rootGridPointerPressedHandler);
             TagAutoSuggestBox.RemoveHandler(UIElement.PointerPressedEvent, _tagBoxPointerPressedHandler);

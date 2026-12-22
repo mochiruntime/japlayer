@@ -100,7 +100,19 @@ namespace Japlayer.Controls
 
             if (!_isInitialized)
             {
-                return;
+                if (string.IsNullOrWhiteSpace(filePath) || !_isPanelLoaded || _isDisposed)
+                {
+                    return;
+                }
+
+                EnsureInitialized();
+                if (!_isInitialized)
+                {
+                    return;
+                }
+
+                AttachSwapChainIfReady();
+                _positionTimer.Start();
             }
 
             ApplyPendingSource();
@@ -136,16 +148,25 @@ namespace Japlayer.Controls
 
         private void VrPlayerControl_Loaded(object sender, RoutedEventArgs e)
         {
-            _logger?.LogInformation("VrPlayerControl loaded (headsetActive={HeadsetActive}, initialized={Initialized})", _session.IsHeadsetRenderingActive, _isInitialized);
+            _logger?.LogInformation("VrPlayerControl loaded (headsetActive={HeadsetActive}, initialized={Initialized}, visibility={Visibility}, hasPendingSource={HasPendingSource})", _session.IsHeadsetRenderingActive, _isInitialized, Visibility, !string.IsNullOrWhiteSpace(_pendingSourcePath));
             _isPanelLoaded = true;
-            EnsureInitialized();
-            AttachSwapChainIfReady();
-            // Do not reload the source when reparented (e.g. entering/exiting fullscreen).
-            if (!string.Equals(_appliedSourcePath, _pendingSourcePath, StringComparison.OrdinalIgnoreCase))
+
+            if (_isInitialized || _session.IsInitialized || Visibility == Visibility.Visible || !string.IsNullOrWhiteSpace(_pendingSourcePath))
             {
-                ApplyPendingSource();
+                EnsureInitialized();
+                AttachSwapChainIfReady();
+                // Do not reload the source when reparented (e.g. entering/exiting fullscreen).
+                if (!string.Equals(_appliedSourcePath, _pendingSourcePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyPendingSource();
+                }
+
+                if (_isInitialized)
+                {
+                    _positionTimer.Start();
+                }
             }
-            _positionTimer.Start();
+
             UpdateHighlightControlsVisibility();
             RedrawHighlights();
         }
@@ -782,7 +803,14 @@ namespace Japlayer.Controls
 
             _isDisposed = true;
             _isPanelLoaded = false;
-            _logger?.LogInformation("VrPlayerControl disposing.");
+            _logger?.LogInformation("VrPlayerControl disposing (initialized={Initialized}).", _isInitialized);
+
+            Loaded -= VrPlayerControl_Loaded;
+            Unloaded -= VrPlayerControl_Unloaded;
+            DataContextChanged -= VrPlayerControl_DataContextChanged;
+            RenderPanel.SizeChanged -= RenderPanel_SizeChanged;
+            HighlightsCanvas.SizeChanged -= HighlightsCanvas_SizeChanged;
+
             _positionTimer.Stop();
             _positionTimer.Tick -= PositionTimer_Tick;
 

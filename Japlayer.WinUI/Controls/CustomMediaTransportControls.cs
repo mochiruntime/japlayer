@@ -18,6 +18,7 @@ namespace Japlayer.Controls
     {
         private readonly ILogger<CustomMediaTransportControls> _logger;
         private MediaPlayerElement? _parentMpe;
+        private Windows.Media.Playback.MediaPlayer? _subscribedPlayer;
         private Slider? _progressSlider;
         private Button? _slowSeekBackwardButton;
         private Button? _slowSeekForwardButton;
@@ -198,9 +199,14 @@ namespace Japlayer.Controls
             UpdateActivePlayer();
 
             var player = _parentMpe?.MediaPlayer;
-            if (player != null)
+            if (player != null && !ReferenceEquals(_subscribedPlayer, player))
             {
-                player.MediaOpened += Player_MediaOpened;
+                if (_subscribedPlayer != null)
+                {
+                    _subscribedPlayer.MediaOpened -= Player_MediaOpened;
+                }
+                _subscribedPlayer = player;
+                _subscribedPlayer.MediaOpened += Player_MediaOpened;
             }
         }
 
@@ -210,10 +216,10 @@ namespace Japlayer.Controls
             {
                 _parentMpe.PreviewKeyDown -= OnPlayerPreviewKeyDown;
             }
-            var player = _parentMpe?.MediaPlayer;
-            if (player != null)
+            if (_subscribedPlayer != null)
             {
-                player.MediaOpened -= Player_MediaOpened;
+                _subscribedPlayer.MediaOpened -= Player_MediaOpened;
+                _subscribedPlayer = null;
             }
             _parentMpe = null;
         }

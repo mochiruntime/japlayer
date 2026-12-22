@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using Japlayer.Helpers;
 using Japlayer.ViewModels;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -12,11 +13,13 @@ namespace Japlayer.Views
     public sealed partial class LibraryPage : Page
     {
         private string? _lastOpenedMediaId;
+        private readonly ILogger<LibraryPage>? _logger;
 
         public LibraryViewModel ViewModel { get; private set; }
 
         public LibraryPage()
         {
+            _logger = App.GetService<ILogger<LibraryPage>>();
             ViewModel = App.GetService<LibraryViewModel>();
             this.InitializeComponent();
 
@@ -28,6 +31,7 @@ namespace Japlayer.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _logger?.LogInformation("LibraryPage navigated to (mode={NavigationMode}, isDataLoaded={IsDataLoaded}, itemCount={ItemCount})", e.NavigationMode, ViewModel.IsDataLoaded, ViewModel.MediaItems.Count);
 
             ViewModel.SortOrderApplied += ViewModel_SortOrderApplied;
 
@@ -63,6 +67,7 @@ namespace Japlayer.Views
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            _logger?.LogInformation("LibraryPage navigated from (mode={NavigationMode})", e.NavigationMode);
             ViewModel.SortOrderApplied -= ViewModel_SortOrderApplied;
             _ = ViewModel.SetPageActiveAsync(false);
         }
