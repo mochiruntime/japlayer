@@ -237,7 +237,7 @@ namespace Japlayer.Controls
             if (_isInitialized || _session.IsInitialized || !string.IsNullOrWhiteSpace(_pendingSourcePath))
             {
                 EnsureInitialized();
-                AttachSwapChainIfReady();
+                AttachSwapChainIfReady(forceRebind: true);
                 // Do not reload the source when reparented (e.g. entering/exiting fullscreen).
                 if (!string.Equals(_appliedSourcePath, _pendingSourcePath, StringComparison.OrdinalIgnoreCase))
                 {
@@ -262,7 +262,13 @@ namespace Japlayer.Controls
 
         private void VrPlayerControl_Unloaded(object sender, RoutedEventArgs e)
         {
-            _logger?.LogInformation("VrPlayerControl unloaded (headsetActive={HeadsetActive})", _session.IsHeadsetRenderingActive);
+            _logger?.LogInformation("VrPlayerControl unloaded (headsetActive={HeadsetActive}, isLoaded={IsLoaded})", _session.IsHeadsetRenderingActive, IsLoaded);
+            if (IsLoaded)
+            {
+                // Ignore stale Unloaded event fired after reparenting (e.g. entering/exiting fullscreen).
+                return;
+            }
+
             _isPanelLoaded = false;
             _positionTimer.Stop();
             _autoHideTimer.Stop();
@@ -300,7 +306,7 @@ namespace Japlayer.Controls
             }
         }
 
-        private void AttachSwapChainIfReady()
+        private void AttachSwapChainIfReady(bool forceRebind = false)
         {
             if (!_isInitialized || _isDisposed || RenderPanel.ActualWidth <= 0 || RenderPanel.ActualHeight <= 0)
             {
@@ -313,7 +319,7 @@ namespace Japlayer.Controls
             var pixelHeight = Math.Max(1, (int)Math.Floor(RenderPanel.ActualHeight * scaleY));
             lock (_session.GpuLock)
             {
-                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight, scaleX, scaleY);
+                _session.Renderer.AttachSwapChainPanel(RenderPanel, pixelWidth, pixelHeight, scaleX, scaleY, forceRebind);
             }
             RenderCurrentFrame();
         }
@@ -442,7 +448,7 @@ namespace Japlayer.Controls
                 _isInitialized = false;
                 _session.Reset();
                 EnsureInitialized();
-                AttachSwapChainIfReady();
+                AttachSwapChainIfReady(forceRebind: true);
                 if (!string.IsNullOrWhiteSpace(_pendingSourcePath))
                 {
                     _pendingSeekPosition = resumePosition;

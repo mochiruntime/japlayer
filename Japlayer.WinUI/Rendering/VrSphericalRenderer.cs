@@ -100,7 +100,8 @@ namespace Japlayer.Rendering
             int pixelWidth,
             int pixelHeight,
             float compositionScaleX = 1.0f,
-            float compositionScaleY = 1.0f)
+            float compositionScaleY = 1.0f,
+            bool forceRebind = false)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, this);
             if (_device == null)
@@ -122,7 +123,7 @@ namespace Japlayer.Rendering
 
                 ApplyCompositionScale(compositionScaleX, compositionScaleY);
 
-                if (!isSamePanel)
+                if (!isSamePanel || forceRebind)
                 {
                     BindSwapChainToPanel(panel);
                 }

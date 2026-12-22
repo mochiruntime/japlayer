@@ -1028,12 +1028,25 @@ namespace Japlayer.Views
 
                 if (_originalPlayerParent != null)
                 {
+                    var isFocusPlayer = ReferenceEquals(_fullScreenElement, FocusVrPlayer);
+                    var targetParent = _originalPlayerParent;
                     mainWindow.ExitFullScreen(_fullScreenElement, _originalPlayerParent, _originalParentHeight);
 
-                    var targetParent = _originalPlayerParent;
-                    DispatcherQueue.TryEnqueue(() =>
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     {
-                        targetParent.StartBringIntoView();
+                        if (!IsLoaded)
+                        {
+                            return;
+                        }
+
+                        if (isFocusPlayer)
+                        {
+                            RootScrollViewer.ChangeView(null, OverviewSection.ActualHeight, null, disableAnimation: true);
+                        }
+                        else
+                        {
+                            targetParent.StartBringIntoView();
+                        }
                     });
                 }
 

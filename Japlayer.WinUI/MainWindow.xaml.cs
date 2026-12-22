@@ -77,6 +77,7 @@ namespace Japlayer
             content.Focus(FocusState.Programmatic);
 
             SetTitleBarAndFrameFullscreen(true);
+            ExtendsContentIntoTitleBar = false;
 
             var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             Microsoft.UI.WindowId windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
@@ -100,6 +101,8 @@ namespace Japlayer
             Microsoft.UI.WindowId windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
             var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
             appWindow?.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(AppTitleBar);
         }
 
         private void RootGrid_PreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
